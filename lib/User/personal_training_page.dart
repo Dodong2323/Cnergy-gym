@@ -966,32 +966,34 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
   Widget _buildPricingSection(CoachModel coach) {
     List<Widget> pricingOptions = [];
     
-    // Hourly rate (always available)
-    pricingOptions.add(
-      Container(
-        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: Color(0xFF2A2A2A),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Color(0xFF4ECDC4).withOpacity(0.3)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.access_time, color: Color(0xFF4ECDC4), size: 14),
-            SizedBox(width: 4),
-            Text(
-              '₱${coach.hourlyRate.toInt()}/hr',
-              style: GoogleFonts.poppins(
-                color: Color(0xFF4ECDC4),
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+    // Per session rate (only show if available and > 0)
+    if (coach.hourlyRate > 0) {
+      pricingOptions.add(
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: Color(0xFF2A2A2A),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Color(0xFF4ECDC4).withOpacity(0.3)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.fitness_center, color: Color(0xFF4ECDC4), size: 14),
+              SizedBox(width: 4),
+              Text(
+                '₱${coach.hourlyRate.toInt()}/session',
+                style: GoogleFonts.poppins(
+                  color: Color(0xFF4ECDC4),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     // Monthly rate (if available)
     if (coach.monthlyRate != null && coach.monthlyRate! > 0) {
@@ -1068,17 +1070,26 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
   }) {
     List<Widget> rateOptions = [];
 
-    // Hourly rate option
-    rateOptions.add(
-      _buildRateOption(
-        title: 'Hourly Rate',
-        subtitle: 'Pay per session',
-        price: '₱${coach.hourlyRate.toInt()}/hr',
-        icon: Icons.access_time,
-        isSelected: selectedRateType == 'hourly',
-        onTap: () => onRateChanged('hourly', coach.hourlyRate, null),
-      ),
-    );
+    // Debug logging
+    print('🔍 Coach ${coach.name} pricing data:');
+    print('  - Per Session Rate: ${coach.hourlyRate}');
+    print('  - Monthly Rate: ${coach.monthlyRate}');
+    print('  - Session Package Rate: ${coach.sessionPackageRate}');
+    print('  - Session Package Count: ${coach.sessionPackageCount}');
+
+    // Per session rate option (only if available and > 0)
+    if (coach.hourlyRate > 0) {
+      rateOptions.add(
+        _buildRateOption(
+          title: 'Per Session',
+          subtitle: 'Pay per 1-day session',
+          price: '₱${coach.hourlyRate.toInt()}/session',
+          icon: Icons.fitness_center,
+          isSelected: selectedRateType == 'hourly',
+          onTap: () => onRateChanged('hourly', coach.hourlyRate, null),
+        ),
+      );
+    }
 
     // Monthly rate option (if available)
     if (coach.monthlyRate != null && coach.monthlyRate! > 0) {
@@ -1097,6 +1108,7 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
     // Session package option (if available)
     if (coach.sessionPackageRate != null && coach.sessionPackageCount != null && 
         coach.sessionPackageRate! > 0 && coach.sessionPackageCount! > 0) {
+      print('✅ Adding session package option: ₱${coach.sessionPackageRate!.toInt()}/${coach.sessionPackageCount} sessions');
       rateOptions.add(
         _buildRateOption(
           title: 'Session Package',
@@ -1107,6 +1119,8 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
           onTap: () => onRateChanged('package', coach.sessionPackageRate!, coach.sessionPackageCount),
         ),
       );
+    } else {
+      print('❌ Session package not available: rate=${coach.sessionPackageRate}, count=${coach.sessionPackageCount}');
     }
 
     return Column(
@@ -1533,9 +1547,23 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
   }
 
   void _showHireDialog(CoachModel coach) {
-    String selectedRateType = 'hourly';
+    // Determine default rate type based on what's available
+    String selectedRateType = 'hourly'; // This represents per-session rate
     double selectedRate = coach.hourlyRate;
     int? selectedSessionCount;
+    
+    // If per-session rate is not available, try monthly rate
+    if (coach.hourlyRate <= 0 && coach.monthlyRate != null && coach.monthlyRate! > 0) {
+      selectedRateType = 'monthly';
+      selectedRate = coach.monthlyRate!;
+    }
+    // If neither per-session nor monthly, try session package
+    else if (coach.hourlyRate <= 0 && (coach.monthlyRate == null || coach.monthlyRate! <= 0) && 
+             coach.sessionPackageRate != null && coach.sessionPackageRate! > 0) {
+      selectedRateType = 'package';
+      selectedRate = coach.sessionPackageRate!;
+      selectedSessionCount = coach.sessionPackageCount;
+    }
     
     showDialog(
       context: context,
@@ -1682,7 +1710,7 @@ class _PersonalTrainingPageState extends State<PersonalTrainingPage>
         String packageText = '';
         switch (rateType) {
           case 'hourly':
-            packageText = 'Hourly rate (₱${rate.toInt()}/hr)';
+            packageText = 'Per session rate (₱${rate.toInt()}/session)';
             break;
           case 'monthly':
             packageText = 'Monthly package (₱${rate.toInt()}/mo)';

@@ -26,7 +26,9 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
   String searchQuery = '';
   String selectedFilter = 'All';
   List<MemberModel> pendingRequests = [];
+  List<MemberModel> archivedMembers = [];
   bool isLoadingRequests = false;
+  bool isLoadingArchived = false;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
   late TabController _tabController;
@@ -41,9 +43,23 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.index == 1) {
+        // Always load fresh archive data when archive tab is selected
+        _loadArchivedMembers();
+      }
+      // Refresh active members when switching back to active tab
+      if (_tabController.index == 0) {
+        // Trigger a refresh of the parent widget's assigned members
+        // This will be handled by the parent widget
+      }
+    });
     _animationController.forward();
     _loadPendingRequests();
+    
+    // Clear any cached archive data on init
+    archivedMembers.clear();
   }
 
   @override
@@ -62,6 +78,20 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
       print('Error loading pending requests: $e');
     } finally {
       setState(() => isLoadingRequests = false);
+    }
+  }
+
+  Future<void> _loadArchivedMembers() async {
+    setState(() => isLoadingArchived = true);
+    try {
+      final members = await CoachService.getArchivedMembers();
+      setState(() {
+        archivedMembers = members;
+      });
+    } catch (e) {
+      print('Error loading archived members: $e');
+    } finally {
+      setState(() => isLoadingArchived = false);
     }
   }
 
@@ -152,7 +182,18 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
   }
 
   List<MemberModel> get filteredMembers {
-    List<MemberModel> filtered = widget.assignedMembers;
+    // Use the appropriate data source based on current tab
+    List<MemberModel> filtered;
+    if (_tabController.index == 1) {
+      // Archive tab - use archivedMembers
+      filtered = archivedMembers;
+    } else if (_tabController.index == 2) {
+      // Pending requests tab - use pendingRequests
+      filtered = pendingRequests;
+    } else {
+      // Active members tab - use assignedMembers
+      filtered = widget.assignedMembers;
+    }
 
     if (searchQuery.isNotEmpty) {
       filtered = filtered.where((member) =>
@@ -161,7 +202,8 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
       ).toList();
     }
 
-    if (selectedFilter != 'All') {
+    // Only apply filters for active members and pending requests tabs
+    if ((_tabController.index == 0 || _tabController.index == 2) && selectedFilter != 'All') {
       filtered = filtered.where((member) {
         switch (selectedFilter) {
           case 'Active Subscription':
@@ -181,14 +223,7 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
     return filtered;
   }
 
-  List<MemberModel> get filteredPendingRequests {
-    if (searchQuery.isEmpty) return pendingRequests;
 
-    return pendingRequests.where((member) =>
-        member.fullName.toLowerCase().contains(searchQuery.toLowerCase()) ||
-        member.email.toLowerCase().contains(searchQuery.toLowerCase())
-    ).toList();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +256,16 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
               tabs: [
                 Tab(
                   child: Text(
-                    "ASSIGNED MEMBERS",
+                    "ACTIVE MEMBERS",
+                    style: GoogleFonts.poppins(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+                Tab(
+                  child: Text(
+                    "ARCHIVE",
                     style: GoogleFonts.poppins(
                       fontWeight: FontWeight.w600,
                       fontSize: 12,
@@ -246,6 +290,7 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
               controller: _tabController,
               children: [
                 _buildAssignedMembersTab(),
+                _buildArchivedMembersTab(),
                 _buildPendingRequestsTab(),
               ],
             ),
@@ -257,6 +302,9 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
 
 
   Widget _buildSearchSection() {
+    // Only show filters for active members and pending requests tabs
+    final showFilters = _tabController.index == 0 || _tabController.index == 2;
+    
     // Updated filter options as requested
     final filterOptions = [
       'All',
@@ -302,44 +350,47 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
               ),
             ),
           ),
-          SizedBox(height: 12),
-          // Filter chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: filterOptions.map((filter) {
-                final isSelected = selectedFilter == filter;
-                return Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: FilterChip(
-                    label: Text(
-                      filter,
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: isSelected ? Colors.white : Colors.grey[400],
+          // Only show filter chips for active members and pending requests tabs
+          if (showFilters) ...[
+            SizedBox(height: 12),
+            // Filter chips
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: filterOptions.map((filter) {
+                  final isSelected = selectedFilter == filter;
+                  return Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: FilterChip(
+                      label: Text(
+                        filter,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isSelected ? Colors.white : Colors.grey[400],
+                        ),
                       ),
+                      selected: isSelected,
+                      onSelected: (selected) {
+                        setState(() => selectedFilter = filter);
+                      },
+                      backgroundColor: Color(0xFF1A1A1A),
+                      selectedColor: Color(0xFFFF6B35),
+                      checkmarkColor: Colors.white,
+                      side: BorderSide(
+                        color: isSelected ? Color(0xFFFF6B35) : Colors.grey[800]!,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
                     ),
-                    selected: isSelected,
-                    onSelected: (selected) {
-                      setState(() => selectedFilter = filter);
-                    },
-                    backgroundColor: Color(0xFF1A1A1A),
-                    selectedColor: Color(0xFFFF6B35),
-                    checkmarkColor: Colors.white,
-                    side: BorderSide(
-                      color: isSelected ? Color(0xFFFF6B35) : Colors.grey[800]!,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -366,6 +417,27 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
     return _buildMembersList(members, isAssigned: true);
   }
 
+  Widget _buildArchivedMembersTab() {
+    if (isLoadingArchived) {
+      return _buildLoadingState();
+    }
+    if (archivedMembers.isEmpty) {
+      return _buildEmptyState('No Archived Members',
+          'Expired and disconnected members will appear here.',
+          Icons.archive_outlined);
+    }
+
+    final members = filteredMembers;
+
+    if (members.isEmpty) {
+      return _buildEmptyState('No Results Found',
+          'Try adjusting your search criteria.',
+          Icons.search_off);
+    }
+
+    return _buildMembersList(members, isArchived: true);
+  }
+
   Widget _buildPendingRequestsTab() {
     if (isLoadingRequests) {
       return _buildLoadingState();
@@ -376,7 +448,7 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
           Icons.inbox_outlined);
     }
 
-    final requests = filteredPendingRequests;
+    final requests = filteredMembers;
 
     if (requests.isEmpty) {
       return _buildEmptyState('No Results Found',
@@ -388,18 +460,18 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
   }
 
   Widget _buildMembersList(List<MemberModel> members,
-      {bool isAssigned = false, bool isPending = false}) {
+      {bool isAssigned = false, bool isPending = false, bool isArchived = false}) {
     return ListView.builder(
       padding: const EdgeInsets.all(16),
       itemCount: members.length,
       itemBuilder: (context, index) {
-        return _buildMemberCard(members[index], isAssigned: isAssigned, isPending: isPending);
+        return _buildMemberCard(members[index], isAssigned: isAssigned, isPending: isPending, isArchived: isArchived);
       },
     );
   }
 
   Widget _buildMemberCard(MemberModel member,
-      {bool isAssigned = false, bool isPending = false}) {
+      {bool isAssigned = false, bool isPending = false, bool isArchived = false}) {
     final isSelected = widget.selectedMember?.id == member.id;
 
     return Container(
@@ -408,14 +480,15 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
         color: Color(0xFF1A1A1A),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isSelected ? Color(0xFFFF6B35) : Colors.grey[800]!,
+          color: isSelected ? Color(0xFFFF6B35) : 
+                 (member.isSubscriptionExpired ? Color(0xFFEF4444) : Colors.grey[800]!),
           width: isSelected ? 2 : 1,
         ),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: isAssigned ? () => widget.onMemberSelected(member) : null,
+          onTap: (isAssigned && !member.isSubscriptionExpired) ? () => widget.onMemberSelected(member) : null,
           borderRadius: BorderRadius.circular(16),
           splashColor: Color(0xFFFF6B35).withOpacity(0.1),
           highlightColor: Color(0xFFFF6B35).withOpacity(0.05),
@@ -454,22 +527,39 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              member.fullName,
-                              style: GoogleFonts.poppins(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
+                            child:                               Text(
+                                member.fullName,
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: MediaQuery.of(context).size.width < 360 ? 14 : 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
                           ),
-                          if (member.hasPaidPlan)
+                          if (member.isSubscriptionExpired)
+                            Container(
+                              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Color(0xFFEF4444),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'EXPIRED SESSIONS',
+                                style: GoogleFonts.poppins(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            )
+                          else if (member.hasPaidPlan)
                             Container(
                               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
@@ -492,12 +582,146 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
                         member.email,
                         style: GoogleFonts.poppins(
                           color: Colors.grey[400],
-                          fontSize: 14,
+                          fontSize: MediaQuery.of(context).size.width < 360 ? 12 : 14,
                           fontWeight: FontWeight.w500,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      // Session and expiry info for active and archived members
+                      if (isAssigned || isArchived) ...[
+                        SizedBox(height: 8),
+                        // Subscription type info
+                        Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Color(0xFF4ECDC4).withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: Color(0xFF4ECDC4).withOpacity(0.3),
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.card_membership,
+                                color: Color(0xFF4ECDC4),
+                                size: 14,
+                              ),
+                              SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  _getSubscriptionTypeText(member),
+                                  style: GoogleFonts.poppins(
+                                    color: Color(0xFF4ECDC4),
+                                    fontSize: MediaQuery.of(context).size.width < 360 ? 10 : 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(height: 6),
+                        // Session and expiry info in a column for better responsiveness
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (member.remainingSessions != null)
+                              Container(
+                                width: double.infinity,
+                                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: member.remainingSessions! > 0 
+                                      ? Color(0xFF3B82F6).withOpacity(0.1)
+                                      : Color(0xFFEF4444).withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: member.remainingSessions! > 0 
+                                        ? Color(0xFF3B82F6).withOpacity(0.3)
+                                        : Color(0xFFEF4444).withOpacity(0.3),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.fitness_center,
+                                      color: member.remainingSessions! > 0 
+                                          ? Color(0xFF3B82F6)
+                                          : Color(0xFFEF4444),
+                                      size: 14,
+                                    ),
+                                    SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        '${member.remainingSessions} sessions left',
+                                        style: GoogleFonts.poppins(
+                                          color: member.remainingSessions! > 0 
+                                              ? Color(0xFF3B82F6)
+                                              : Color(0xFFEF4444),
+                                          fontSize: MediaQuery.of(context).size.width < 360 ? 10 : 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (member.remainingSessions != null && member.expiresAt != null)
+                              SizedBox(height: 4),
+                            if (member.expiresAt != null)
+                              Container(
+                                width: double.infinity,
+                                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: member.isSubscriptionExpired 
+                                      ? Color(0xFFEF4444).withOpacity(0.1)
+                                      : Color(0xFF10B981).withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: member.isSubscriptionExpired 
+                                        ? Color(0xFFEF4444).withOpacity(0.3)
+                                        : Color(0xFF10B981).withOpacity(0.3),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.schedule,
+                                      color: member.isSubscriptionExpired 
+                                          ? Color(0xFFEF4444)
+                                          : Color(0xFF10B981),
+                                      size: 14,
+                                    ),
+                                    SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        'Expires ${_formatDate(member.expiresAt!)}',
+                                        style: GoogleFonts.poppins(
+                                          color: member.isSubscriptionExpired 
+                                              ? Color(0xFFEF4444)
+                                              : Color(0xFF10B981),
+                                          fontSize: MediaQuery.of(context).size.width < 360 ? 10 : 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -551,6 +775,12 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
                       color: Color(0xFFFF6B35),
                       size: 16,
                     ),
+                  )
+                else if (isAssigned && member.isSubscriptionExpired)
+                  Icon(
+                    Icons.warning_amber,
+                    color: Color(0xFFEF4444),
+                    size: 16,
                   )
                 else if (isAssigned)
                   Icon(
@@ -719,5 +949,26 @@ class _CoachMemberSelectorState extends State<CoachMemberSelector>
     final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
+  }
+
+  String _getSubscriptionTypeText(MemberModel member) {
+    if (member.rateType != null) {
+      switch (member.rateType!.toLowerCase()) {
+        case 'package':
+          return 'Session Package';
+        case 'monthly':
+          return 'Monthly Subscription';
+        case 'hourly':
+          return 'Hourly Subscription';
+        default:
+          return 'Subscription';
+      }
+    }
+    
+    if (member.planName != null) {
+      return member.planName!;
+    }
+    
+    return 'Basic Membership';
   }
 }

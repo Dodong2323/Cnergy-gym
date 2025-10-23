@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import './models/member_model.dart';
+import './models/routine.models.dart';
 import './models/exercise_selection_model.dart';
 import './models/exercise_model.dart';
 import './services/routine_service.dart';
@@ -11,12 +12,14 @@ class CoachCreateRoutinePage extends StatefulWidget {
   final MemberModel? selectedClient;
   final Color selectedColor;
   final bool isTemplate;
+  final RoutineModel? editingRoutine;
 
   const CoachCreateRoutinePage({
     Key? key,
     this.selectedClient,
     this.selectedColor = const Color(0xFF4ECDC4),
     this.isTemplate = false,
+    this.editingRoutine,
   }) : super(key: key);
 
   @override
@@ -46,13 +49,25 @@ class _CoachCreateRoutinePageState extends State<CoachCreateRoutinePage> {
   void initState() {
     super.initState();
     selectedColor = widget.selectedColor;
-    // Pre-fill routine name based on whether it's a template or for a specific client
-    if (widget.isTemplate) {
-      nameController.text = "My Workout Template";
-    } else if (widget.selectedClient != null) {
-      nameController.text = "${widget.selectedClient!.fname}'s Routine";
+    
+    // If editing an existing routine, populate the form fields
+    if (widget.editingRoutine != null) {
+      final routine = widget.editingRoutine!;
+      nameController.text = routine.name;
+      notesController.text = routine.notes ?? '';
+      selectedDifficulty = routine.difficultyText;
+      selectedColor = _parseRoutineColor(routine.color);
+      // Load existing exercises from the routine's detailedExercises
+      exercises = routine.detailedExercises ?? [];
     } else {
-      nameController.text = "New Routine";
+      // Pre-fill routine name based on whether it's a template or for a specific client
+      if (widget.isTemplate) {
+        nameController.text = "My Workout Template";
+      } else if (widget.selectedClient != null) {
+        nameController.text = "${widget.selectedClient!.fname}'s Routine";
+      } else {
+        nameController.text = "New Routine";
+      }
     }
   }
 
@@ -71,7 +86,11 @@ class _CoachCreateRoutinePageState extends State<CoachCreateRoutinePage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.isTemplate ? 'Create Template' : 'Create Routine',
+              widget.editingRoutine != null 
+                  ? 'Edit Routine'
+                  : widget.isTemplate 
+                      ? 'Create Template' 
+                      : 'Create Routine',
               style: GoogleFonts.poppins(
                 color: Colors.white,
                 fontSize: 18,
@@ -697,7 +716,25 @@ class _CoachCreateRoutinePageState extends State<CoachCreateRoutinePage> {
     try {
       bool success;
       
-      if (widget.isTemplate) {
+      // Check if we're editing an existing routine
+      if (widget.editingRoutine != null) {
+        // Update existing routine
+        final updates = {
+          'name': nameController.text.trim(),
+          'description': notesController.text.trim(),
+          'duration': '30',
+          'goal': 'General Fitness',
+          'difficulty': selectedDifficulty,
+          'color': selectedColor.value.toString(),
+          'tags': [],
+          'notes': notesController.text.trim(),
+          'exercises': exercises.map((e) => e.toJson()).toList(),
+        };
+        success = await RoutineService.updateRoutine(
+          widget.editingRoutine!.id.toString(),
+          updates,
+        );
+      } else if (widget.isTemplate) {
         // Create template
         success = await RoutineService.createCoachTemplate(
           templateName: nameController.text.trim(),
@@ -739,18 +776,20 @@ class _CoachCreateRoutinePageState extends State<CoachCreateRoutinePage> {
         Navigator.pop(context, true);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(widget.isTemplate 
-                ? 'Template created successfully!' 
-                : 'Routine created successfully for ${widget.selectedClient!.fname}!'),
+            content: Text(widget.editingRoutine != null
+                ? 'Routine updated successfully!'
+                : widget.isTemplate 
+                    ? 'Template created successfully!' 
+                    : 'Routine created successfully for ${widget.selectedClient!.fname}!'),
             backgroundColor: Color(0xFF4ECDC4),
           ),
         );
       } else {
-        throw Exception('Failed to create ${widget.isTemplate ? 'template' : 'routine'}');
+        throw Exception('Failed to ${widget.editingRoutine != null ? 'update' : 'create'} ${widget.isTemplate ? 'template' : 'routine'}');
       }
     } catch (e) {
       if (!mounted) return;
-      _showError('Error creating ${widget.isTemplate ? 'template' : 'routine'}: ${e.toString()}');
+      _showError('Error ${widget.editingRoutine != null ? 'updating' : 'creating'} ${widget.isTemplate ? 'template' : 'routine'}: ${e.toString()}');
     } finally {
       if (mounted) {
         setState(() => isLoading = false);
@@ -765,5 +804,29 @@ class _CoachCreateRoutinePageState extends State<CoachCreateRoutinePage> {
         backgroundColor: Colors.red,
       ),
     );
+  }
+
+  Color _parseRoutineColor(String colorString) {
+    try {
+      if (colorString.isEmpty) return Color(0xFF4ECDC4);
+      
+      // Handle different color formats
+      if (colorString.startsWith('#')) {
+        return Color(int.parse(colorString.substring(1), radix: 16) + 0xFF000000);
+      } else if (colorString.startsWith('0x')) {
+        return Color(int.parse(colorString));
+      } else {
+        // Try parsing as integer
+        final colorInt = int.tryParse(colorString);
+        if (colorInt != null) {
+          return Color(colorInt);
+        }
+      }
+    } catch (e) {
+      print('Error parsing color: $colorString, using default');
+    }
+    
+    // Fallback to default teal color
+    return Color(0xFF4ECDC4);
   }
 }

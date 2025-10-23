@@ -65,7 +65,8 @@ try {
                     ss.status_name,
                     msp.plan_name,
                     msp.price,
-                    msp.duration_months
+                    msp.duration_months,
+                    msp.duration_days
                 FROM subscription s
                 LEFT JOIN subscription_status ss ON s.status_id = ss.id
                 LEFT JOIN member_subscription_plan msp ON s.plan_id = msp.id
@@ -151,20 +152,3 @@ try {
     sendError('Server error: ' . $e->getMessage(), 500);
 }
 ?>
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -195,6 +195,7 @@ class _CoachRoutinePageState extends State<CoachRoutinePage> with SingleTickerPr
                 ],
               ),
               child: FloatingActionButton.extended(
+                heroTag: "coach_routine_fab",
                 onPressed: () => _tabController.index == 0 
                     ? _navigateToClientSelection()
                     : _createNewTemplate(),
@@ -415,105 +416,117 @@ class _CoachRoutinePageState extends State<CoachRoutinePage> with SingleTickerPr
   Widget _buildRoutineItem(RoutineModel routine, MemberModel member) {
     final routineColor = _parseRoutineColor(routine.color);
     
-    return Container(
-      padding: EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: Colors.grey[800]!, width: 0.5),
-        ),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: routineColor.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: routineColor.withOpacity(0.3),
-                width: 1,
-              ),
-            ),
-            child: Icon(
-              Icons.fitness_center,
-              color: routineColor,
-              size: 20,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => _showRoutineOptions(routine, member),
+        child: Container(
+          padding: EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: Colors.grey[800]!, width: 0.5),
             ),
           ),
-          SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  routine.name,
-                  style: GoogleFonts.poppins(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: routineColor.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: routineColor.withOpacity(0.3),
+                    width: 1,
                   ),
                 ),
-                Text(
-                  '${routine.exercises} exercises • ${routine.duration}',
-                  style: GoogleFonts.poppins(
-                    color: Colors.grey[400],
-                    fontSize: 12,
-                  ),
+                child: Icon(
+                  Icons.fitness_center,
+                  color: routineColor,
+                  size: 20,
                 ),
-                if (routine.tags.isNotEmpty) ...[
+              ),
+              SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      routine.name,
+                      style: GoogleFonts.poppins(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      '${routine.exercises} exercises • ${routine.duration}',
+                      style: GoogleFonts.poppins(
+                        color: Colors.grey[400],
+                        fontSize: 12,
+                      ),
+                    ),
+                    if (routine.tags.isNotEmpty) ...[
+                      SizedBox(height: 4),
+                      Wrap(
+                        spacing: 4,
+                        children: routine.tags.take(2).map((tag) => Container(
+                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: routineColor.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            tag,
+                            style: GoogleFonts.poppins(
+                              color: routineColor,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        )).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    routine.formattedCreatedDate,
+                    style: GoogleFonts.poppins(
+                      color: Colors.grey[500],
+                      fontSize: 11,
+                    ),
+                  ),
                   SizedBox(height: 4),
-                  Wrap(
-                    spacing: 4,
-                    children: routine.tags.take(2).map((tag) => Container(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: routineColor.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(4),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: _getBalancedDifficultyColor(routine.difficulty).withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      routine.difficultyText,
+                      style: GoogleFonts.poppins(
+                        color: _getBalancedDifficultyColor(routine.difficulty),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
                       ),
-                      child: Text(
-                        tag,
-                        style: GoogleFonts.poppins(
-                          color: routineColor,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    )).toList(),
+                    ),
                   ),
                 ],
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                routine.formattedCreatedDate,
-                style: GoogleFonts.poppins(
-                  color: Colors.grey[500],
-                  fontSize: 11,
-                ),
               ),
-              SizedBox(height: 4),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: _getBalancedDifficultyColor(routine.difficulty).withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  routine.difficultyText,
-                  style: GoogleFonts.poppins(
-                    color: _getBalancedDifficultyColor(routine.difficulty),
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+              SizedBox(width: 8),
+              Icon(
+                Icons.more_vert,
+                color: Colors.grey[600],
+                size: 20,
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1163,6 +1176,81 @@ class _CoachRoutinePageState extends State<CoachRoutinePage> with SingleTickerPr
     });
   }
 
+  void _showRoutineOptions(RoutineModel routine, MemberModel member) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Color(0xFF1A1A1A),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Container(
+        padding: EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[600],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            SizedBox(height: 20),
+            Text(
+              routine.name,
+              style: GoogleFonts.poppins(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            SizedBox(height: 8),
+            Text(
+              '${routine.exercises} exercises • ${routine.duration}',
+              style: GoogleFonts.poppins(
+                color: Colors.grey[400],
+                fontSize: 14,
+              ),
+            ),
+            SizedBox(height: 4),
+            Text(
+              'for ${member.fullName}',
+              style: GoogleFonts.poppins(
+                color: Colors.grey[500],
+                fontSize: 12,
+              ),
+            ),
+            SizedBox(height: 24),
+            ListTile(
+              leading: Icon(Icons.edit, color: Color(0xFF4ECDC4)),
+              title: Text(
+                'Edit Routine',
+                style: GoogleFonts.poppins(color: Colors.white),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                _editRoutine(routine, member);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.delete, color: Colors.red),
+              title: Text(
+                'Delete Routine',
+                style: GoogleFonts.poppins(color: Colors.white),
+              ),
+              onTap: () {
+                Navigator.pop(context);
+                _deleteRoutine(routine, member);
+              },
+            ),
+            SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showTemplateOptions(Map<String, dynamic> template) {
     showModalBottomSheet(
       context: context,
@@ -1358,6 +1446,100 @@ class _CoachRoutinePageState extends State<CoachRoutinePage> with SingleTickerPr
       }
     } catch (e) {
       print('DEBUG - Assignment error: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  void _editRoutine(RoutineModel routine, MemberModel member) {
+    // Navigate to the routine creation page in edit mode
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => CoachCreateRoutinePage(
+          selectedClient: member,
+          selectedColor: Color(0xFF4ECDC4),
+          editingRoutine: routine, // Pass the routine to edit
+        ),
+      ),
+    ).then((result) {
+      if (result == true) {
+        _loadCoachData(); // Refresh the data
+      }
+    });
+  }
+
+  void _deleteRoutine(RoutineModel routine, MemberModel member) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Color(0xFF1A1A1A),
+        title: Text(
+          'Delete Routine',
+          style: GoogleFonts.poppins(
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to delete "${routine.name}" for ${member.fullName}? This action cannot be undone.',
+          style: GoogleFonts.poppins(color: Colors.grey[300]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              'Cancel',
+              style: GoogleFonts.poppins(color: Colors.grey[400]),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await _performRoutineDeletion(routine, member);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: Text(
+              'Delete',
+              style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _performRoutineDeletion(RoutineModel routine, MemberModel member) async {
+    try {
+      // Call the routine service to delete the routine
+      final success = await RoutineService.deleteRoutine(routine.id);
+      
+      if (success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Routine "${routine.name}" deleted successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+        // Refresh the coach data to update the UI
+        _loadCoachData();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to delete routine'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      print('Error deleting routine: $e');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Error: ${e.toString()}'),

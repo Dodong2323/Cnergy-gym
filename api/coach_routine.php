@@ -106,6 +106,14 @@ switch($action) {
     case 'testAssignment':
         testTemplateAssignment($pdo);
         break;
+    case 'updateRoutine':
+        error_log("DEBUG - Matched updateRoutine");
+        updateRoutine($pdo);
+        break;
+    case 'deleteRoutine':
+        error_log("DEBUG - Matched deleteRoutine");
+        deleteRoutine($pdo);
+        break;
     default:
         error_log("DEBUG - No match found for action: '$action'");
         echo json_encode(['success' => false, 'message' => 'Invalid action', 'received_action' => $action]);
@@ -974,12 +982,297 @@ function getClientRoutinesWithExercises($pdo) {
             
             // Format exercise list
             $routine['exercise_list'] = $routine['exercise_list'] ?? 'No exercises';
+            
+            // Get detailed exercises for this routine
+            $exerciseStmt = $pdo->prepare("
+                SELECT 
+                    e.id,
+                    e.name,
+                    e.description,
+                    e.image_url,
+                    e.video_url,
+                    mwe.sets,
+                    mwe.reps,
+                    mwe.weight,
+                FROM member_workout_exercise mwe
+                INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                INNER JOIN exercise e ON mwe.exercise_id = e.id
+                WHERE mpw.member_program_hdr_id = ?
+                ORDER BY mwe.id
+            ");
+            $exerciseStmt->execute([$routine['id']]);
+            $detailedExercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+            
+            // Convert to ExerciseModel format
+            $routine['detailedExercises'] = array_map(function($exercise) {
+                return [
+                    'id' => (int)$exercise['id'],
+                    'name' => $exercise['name'],
+                    'description' => $exercise['description'] ?? '',
+                    'imageUrl' => $exercise['image_url'] ?? '',
+                    'videoUrl' => $exercise['video_url'] ?? '',
+                    'sets' => (int)$exercise['sets'],
+                    'reps' => (int)$exercise['reps'],
+                    'weight' => (float)$exercise['weight'],
+                    'restTime' => 60, // Default rest time since column doesn't exist
+                    'notes' => '', // Notes column doesn't exist
+                ];
+            }, $detailedExercises);
         }
         
         echo json_encode(['success' => true, 'data' => $routines]);
         
     } catch (PDOException $e) {
         echo json_encode(['success' => false, 'message' => 'Error fetching client routines: ' . $e->getMessage()]);
+    }
+}
+
+// ============================================
+// ROUTINE UPDATE AND DELETE FUNCTIONS
+// ============================================
+function updateRoutine($pdo) {
+    try {
+        $input = json_decode(file_get_contents('php://input'), true);
+        
+        if (!$input) {
+            echo json_encode(['success' => false, 'message' => 'Invalid JSON input']);
+            return;
+        }
+        
+        $routineId = $input['routineId'] ?? $input['id'] ?? null;
+        $updates = $input['updates'] ?? $input;
+        
+        if (!$routineId) {
+            echo json_encode(['success' => false, 'message' => 'Routine ID is required']);
+            return;
+        }
+        
+        $routineId = filter_var($routineId, FILTER_VALIDATE_INT);
+        if ($routineId === false) {
+            echo json_encode(['success' => false, 'message' => 'Invalid routine ID format']);
+            return;
+        }
+        
+        // Start transaction
+        $pdo->beginTransaction();
+        
+        try {
+            // Update member_programhdr table
+            $updateFields = [];
+            $updateValues = [];
+            
+            if (isset($updates['name'])) {
+                $updateFields[] = "mph.goal = ?";
+                $updateValues[] = $updates['name'];
+            }
+            if (isset($updates['description'])) {
+                $updateFields[] = "mph.notes = ?";
+                $updateValues[] = $updates['description'];
+            }
+            if (isset($updates['difficulty'])) {
+                $updateFields[] = "mph.difficulty = ?";
+                $updateValues[] = $updates['difficulty'];
+            }
+            if (isset($updates['color'])) {
+                $updateFields[] = "mph.color = ?";
+                $updateValues[] = $updates['color'];
+            }
+            if (isset($updates['goal'])) {
+                $updateFields[] = "mph.goal = ?";
+                $updateValues[] = $updates['goal'];
+            }
+            if (isset($updates['notes'])) {
+                $updateFields[] = "mph.notes = ?";
+                $updateValues[] = $updates['notes'];
+            }
+            if (isset($updates['tags'])) {
+                $updateFields[] = "mph.tags = ?";
+                $updateValues[] = json_encode($updates['tags']);
+            }
+            
+            if (!empty($updateFields)) {
+                $updateFields[] = "mph.updated_at = NOW()";
+                $updateValues[] = $routineId;
+                
+                $updateSql = "UPDATE member_programhdr mph SET " . implode(', ', $updateFields) . " WHERE mph.id = ?";
+                $updateStmt = $pdo->prepare($updateSql);
+                $updateStmt->execute($updateValues);
+            }
+            
+            // Update workout details
+            if (isset($updates['name']) || isset($updates['duration'])) {
+                $workoutDetails = [];
+                
+                // Get existing workout details
+                $workoutStmt = $pdo->prepare("
+                    SELECT mpw.workout_details 
+                    FROM member_program_workout mpw 
+                    WHERE mpw.member_program_hdr_id = ?
+                ");
+                $workoutStmt->execute([$routineId]);
+                $existingDetails = $workoutStmt->fetch(PDO::FETCH_ASSOC);
+                
+                if ($existingDetails) {
+                    $workoutDetails = json_decode($existingDetails['workout_details'], true) ?? [];
+                }
+                
+                // Update workout details
+                if (isset($updates['name'])) {
+                    $workoutDetails['name'] = $updates['name'];
+                }
+                if (isset($updates['duration'])) {
+                    $workoutDetails['duration'] = $updates['duration'];
+                }
+                $workoutDetails['updated_at'] = date('Y-m-d H:i:s');
+                
+                $workoutUpdateStmt = $pdo->prepare("
+                    UPDATE member_program_workout 
+                    SET workout_details = ? 
+                    WHERE member_program_hdr_id = ?
+                ");
+                $workoutUpdateStmt->execute([json_encode($workoutDetails), $routineId]);
+            }
+            
+            // Update exercises if provided
+            if (isset($updates['exercises']) && is_array($updates['exercises'])) {
+                // Get the workout ID
+                $workoutIdStmt = $pdo->prepare("
+                    SELECT mpw.id 
+                    FROM member_program_workout mpw 
+                    WHERE mpw.member_program_hdr_id = ?
+                ");
+                $workoutIdStmt->execute([$routineId]);
+                $workoutId = $workoutIdStmt->fetchColumn();
+                
+                if ($workoutId) {
+                    // Delete existing exercises
+                    $deleteExercisesStmt = $pdo->prepare("
+                        DELETE FROM member_workout_exercise 
+                        WHERE member_program_workout_id = ?
+                    ");
+                    $deleteExercisesStmt->execute([$workoutId]);
+                    
+                    // Insert new exercises
+                    $exerciseSql = "INSERT INTO member_workout_exercise
+                        (member_program_workout_id, exercise_id, sets, reps, weight, rest_time)
+                        VALUES (?, ?, ?, ?, ?, ?)";
+                    
+                    $exerciseStmt = $pdo->prepare($exerciseSql);
+                    
+                    foreach ($updates['exercises'] as $exercise) {
+                        $exerciseId = filter_var($exercise['id'] ?? $exercise['exercise_id'], FILTER_VALIDATE_INT);
+                        if ($exerciseId === false) continue;
+                        
+                        $sets = filter_var($exercise['sets'] ?? 3, FILTER_VALIDATE_INT);
+                        $reps = filter_var($exercise['reps'] ?? 10, FILTER_VALIDATE_INT);
+                        $weight = filter_var($exercise['weight'] ?? 0.0, FILTER_VALIDATE_FLOAT);
+                        $restTime = filter_var($exercise['rest_time'] ?? 60, FILTER_VALIDATE_INT);
+                        
+                        if ($sets === false) $sets = 3;
+                        if ($reps === false) $reps = 10;
+                        if ($weight === false) $weight = 0.0;
+                        if ($restTime === false) $restTime = 60;
+                        
+                        $exerciseStmt->execute([$workoutId, $exerciseId, $sets, $reps, $weight, $restTime]);
+                    }
+                }
+            }
+            
+            // Commit transaction
+            $pdo->commit();
+            
+            echo json_encode([
+                'success' => true,
+                'message' => 'Routine updated successfully',
+                'routine_id' => $routineId
+            ]);
+            
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+        
+    } catch (PDOException $e) {
+        error_log("PDO ERROR - Database error: " . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+    } catch (Exception $e) {
+        error_log("GENERAL ERROR - " . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+    }
+}
+
+function deleteRoutine($pdo) {
+    try {
+        $input = json_decode(file_get_contents('php://input'), true);
+        
+        if (!$input) {
+            echo json_encode(['success' => false, 'message' => 'Invalid JSON input']);
+            return;
+        }
+        
+        $routineId = $input['routineId'] ?? $input['id'] ?? null;
+        
+        if (!$routineId) {
+            echo json_encode(['success' => false, 'message' => 'Routine ID is required']);
+            return;
+        }
+        
+        $routineId = filter_var($routineId, FILTER_VALIDATE_INT);
+        if ($routineId === false) {
+            echo json_encode(['success' => false, 'message' => 'Invalid routine ID format']);
+            return;
+        }
+        
+        // Start transaction
+        $pdo->beginTransaction();
+        
+        try {
+            // Delete exercises first (due to foreign key constraints)
+            $deleteExercisesStmt = $pdo->prepare("
+                DELETE mwe FROM member_workout_exercise mwe
+                INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                WHERE mpw.member_program_hdr_id = ?
+            ");
+            $deleteExercisesStmt->execute([$routineId]);
+            
+            // Delete workout details
+            $deleteWorkoutStmt = $pdo->prepare("
+                DELETE FROM member_program_workout 
+                WHERE member_program_hdr_id = ?
+            ");
+            $deleteWorkoutStmt->execute([$routineId]);
+            
+            // Delete routine header
+            $deleteRoutineStmt = $pdo->prepare("
+                DELETE FROM member_programhdr 
+                WHERE id = ?
+            ");
+            $deleteRoutineStmt->execute([$routineId]);
+            
+            if ($deleteRoutineStmt->rowCount() === 0) {
+                throw new Exception("Routine not found or already deleted");
+            }
+            
+            // Commit transaction
+            $pdo->commit();
+            
+            echo json_encode([
+                'success' => true,
+                'message' => 'Routine deleted successfully',
+                'routine_id' => $routineId
+            ]);
+            
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+        
+    } catch (PDOException $e) {
+        error_log("PDO ERROR - Database error: " . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+    } catch (Exception $e) {
+        error_log("GENERAL ERROR - " . $e->getMessage());
+        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
 }
 

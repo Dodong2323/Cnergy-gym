@@ -46,7 +46,7 @@ function checkMembershipStatus($pdo, $userId) {
         error_log("Checking membership status for user ID: " . $userId);
         
             // Get ALL active subscriptions for this user
-            $stmt = $pdo->prepare("SELECT s.id AS subscription_id, s.plan_id, s.start_date, s.end_date, ss.status_name, msp.plan_name, msp.price FROM subscription s LEFT JOIN subscription_status ss ON s.status_id = ss.id LEFT JOIN member_subscription_plan msp ON s.plan_id = msp.id WHERE s.user_id = :user_id AND s.end_date >= CURDATE() AND ss.status_name = 'approved' ORDER BY s.end_date DESC, s.id DESC");
+            $stmt = $pdo->prepare("SELECT s.id AS subscription_id, s.plan_id, s.start_date, s.end_date, ss.status_name, msp.plan_name, msp.price, msp.duration_days FROM subscription s LEFT JOIN subscription_status ss ON s.status_id = ss.id LEFT JOIN member_subscription_plan msp ON s.plan_id = msp.id WHERE s.user_id = :user_id AND s.end_date >= CURDATE() AND ss.status_name = 'approved' ORDER BY s.end_date DESC, s.id DESC");
         
         $stmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
         $stmt->execute();
@@ -446,7 +446,7 @@ switch ($action) {
             
             error_log("Fetching COACH-ONLY routines for user ID: " . $userId);
             
-            // Get coach-created routines with coach connection validation using new status field
+            // Get coach-created routines with coach connection validation
             $stmt = $pdo->prepare("
                 SELECT 
                     m.id, m.user_id, m.program_hdr_id, m.created_by, 
@@ -457,12 +457,9 @@ switch ($action) {
                     m.scheduled_days AS scheduledDays, 
                     m.difficulty, m.total_sessions AS totalSessions, 
                     m.created_at, m.updated_at,
-                    cml.status,
                     cml.coach_approval,
                     cml.staff_approval,
                     cml.expires_at,
-                    cml.remaining_sessions,
-                    cml.rate_type,
                     c.session_package_rate,
                     c.session_package_count,
                     c.monthly_rate
@@ -484,7 +481,7 @@ switch ($action) {
 
             $accessibleRoutines = [];
 
-            // Filter routines based on coach connection and subscription status using new status field
+            // Filter routines based on coach connection and subscription status
             foreach ($allCoachRoutines as $routine) {
                 $isAccessible = false;
                 $accessReason = '';
@@ -497,15 +494,11 @@ switch ($action) {
                 // Check if it's a coach-created routine
                 else if (intval($routine['createdByTypeId']) === 3) {
                     $coachId = (int)$routine['created_by'];
-                    $status = $routine['status'] ?? '';
-                    $coachApproval = $routine['coach_approval'] ?? '';
-                    $staffApproval = $routine['staff_approval'] ?? '';
                     
-                    // Check if user has active connection with this coach using new status field
-                    if ($status === 'active' && $coachApproval === 'approved' && $staffApproval === 'approved') {
+                    // Check if user has active connection with this coach
+                    if ($routine['coach_approval'] === 'approved' && $routine['staff_approval'] === 'approved') {
                         $expiresAt = $routine['expires_at'];
-                        $remainingSessions = $routine['remaining_sessions'];
-                        $rateType = $routine['rate_type'] ?? '';
+                        $sessionPackageCount = $routine['session_package_count'];
                         $monthlyRate = $routine['monthly_rate'];
                         
                         // Check if subscription is expired
@@ -515,20 +508,15 @@ switch ($action) {
                             
                             if ($now <= $expirationDate) {
                                 // Subscription is active
-                                if ($rateType === 'monthly' || $monthlyRate) {
+                                if ($monthlyRate) {
                                     // Monthly subscription - unlimited access
                                     $isAccessible = true;
                                     $daysLeft = $now->diff($expirationDate)->days;
                                     $accessReason = "Monthly subscription active ($daysLeft days left)";
-                                } else if ($rateType === 'package' && $remainingSessions && $remainingSessions > 0) {
+                                } else if ($sessionPackageCount && $sessionPackageCount > 0) {
                                     // Session package - check remaining sessions
                                     $isAccessible = true;
-                                    $accessReason = "Session package active ($remainingSessions sessions remaining)";
-                                } else if ($rateType === 'hourly') {
-                                    // Hourly rate - unlimited access until expiration
-                                    $isAccessible = true;
-                                    $daysLeft = $now->diff($expirationDate)->days;
-                                    $accessReason = "Hourly rate active ($daysLeft days left)";
+                                    $accessReason = "Session package active ($sessionPackageCount sessions remaining)";
                                 } else {
                                     // Default case - assume it's active
                                     $isAccessible = true;
@@ -542,10 +530,6 @@ switch ($action) {
                             $isAccessible = true;
                             $accessReason = 'Coach connection active (no expiration)';
                         }
-                    } else if ($status === 'expired') {
-                        $accessReason = 'Coach connection expired - please renew';
-                    } else if ($status === 'disconnected') {
-                        $accessReason = 'Coach connection disconnected';
                     } else {
                         $accessReason = 'No active coach connection';
                     }
@@ -751,15 +735,50 @@ switch ($action) {
                         $weight = $exercise['weight'] ?? $exercise['target_weight'] ?? 0;
                         
                         if ($exerciseId && !in_array($exerciseId, $addedExerciseIds)) {
-                            $exerciseStmt->execute([
-                                $workoutId,
-                                $exerciseId,
-                                is_numeric($reps) ? $reps : 10,
-                                $sets,
-                                is_numeric($weight) ? $weight : 0
-                            ]);
+                            // Check if we have individual set configurations
+                            if (isset($exercise['sets']) && is_array($exercise['sets'])) {
+                                // We have individual set configurations - save them as JSON
+                                $setConfigs = [];
+                                foreach ($exercise['sets'] as $setIndex => $setData) {
+                                    $setConfigs[] = [
+                                        'set_number' => $setIndex + 1,
+                                        'reps' => $setData['reps'] ?? $reps,
+                                        'weight' => $setData['weight'] ?? $weight,
+                                        'timestamp' => $setData['timestamp'] ?? date('c')
+                                    ];
+                                }
+                                
+                                // Save the first set's data as the main values, and store all sets as JSON
+                                $firstSet = $setConfigs[0];
+                                $exerciseStmt->execute([
+                                    $workoutId,
+                                    $exerciseId,
+                                    $firstSet['reps'],
+                                    count($setConfigs),
+                                    $firstSet['weight']
+                                ]);
+                                
+                                // Store the complete set configurations in a separate field or table
+                                // For now, we'll store it in the workout_details JSON
+                                $workoutDetailsStmt = $pdo->prepare("UPDATE member_program_workout SET workout_details = ? WHERE id = ?");
+                                $currentWorkoutDetails = json_decode($workoutDetails, true);
+                                $currentWorkoutDetails['exercise_set_configs'][$exerciseId] = $setConfigs;
+                                $workoutDetailsStmt->execute([json_encode($currentWorkoutDetails), $workoutId]);
+                                
+                                error_log("Added exercise ID $exerciseId with " . count($setConfigs) . " individual set configurations");
+                            } else {
+                                // No individual set configurations - use default values
+                                $exerciseStmt->execute([
+                                    $workoutId,
+                                    $exerciseId,
+                                    is_numeric($reps) ? $reps : 10,
+                                    $sets,
+                                    is_numeric($weight) ? $weight : 0
+                                ]);
+                                error_log("Added exercise ID $exerciseId with default configuration");
+                            }
+                            
                             $addedExerciseIds[] = $exerciseId; // Mark as added
-                            error_log("Added exercise ID $exerciseId to workout (unique)");
                         } elseif ($exerciseId && in_array($exerciseId, $addedExerciseIds)) {
                             error_log("Skipped duplicate exercise ID $exerciseId");
                         }
@@ -863,21 +882,494 @@ switch ($action) {
                 respond(["error" => "Unauthorized: Cannot delete another user's routine"]);
             }
 
-            $stmt = $pdo->prepare("DELETE FROM member_programhdr WHERE id = :id AND user_id = :user_id");
-            $result = $stmt->execute([
-                ':id' => $routineId,
-                ':user_id' => $userId
-            ]);
+            // Start transaction to ensure all deletions succeed or none do
+            $pdo->beginTransaction();
 
-            if ($result) {
-                respond(["success" => true, "message" => "Routine deleted successfully"]);
-            } else {
-                respond(["error" => "Failed to delete routine"]);
+            try {
+                // Delete related records in correct order (child tables first)
+                
+                // 1. Delete member_exercise_set_log records (references member_exercise_log)
+                $stmt1 = $pdo->prepare("DELETE mesl FROM member_exercise_set_log mesl 
+                                      INNER JOIN member_exercise_log mel ON mesl.exercise_log_id = mel.id 
+                                      INNER JOIN member_workout_exercise mwe ON mel.member_workout_exercise_id = mwe.id 
+                                      INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id 
+                                      WHERE mpw.member_program_hdr_id = :routine_id");
+                $stmt1->execute([':routine_id' => $routineId]);
+                
+                // 2. Delete member_exercise_log records (references member_workout_exercise)
+                $stmt2 = $pdo->prepare("DELETE mel FROM member_exercise_log mel 
+                                      INNER JOIN member_workout_exercise mwe ON mel.member_workout_exercise_id = mwe.id 
+                                      INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id 
+                                      WHERE mpw.member_program_hdr_id = :routine_id");
+                $stmt2->execute([':routine_id' => $routineId]);
+                
+                // 3. Delete member_workout_exercise records
+                $stmt3 = $pdo->prepare("DELETE mwe FROM member_workout_exercise mwe 
+                                      INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id 
+                                      WHERE mpw.member_program_hdr_id = :routine_id");
+                $stmt3->execute([':routine_id' => $routineId]);
+                
+                // 4. Delete member_program_workout records
+                $stmt4 = $pdo->prepare("DELETE FROM member_program_workout WHERE member_program_hdr_id = :routine_id");
+                $stmt4->execute([':routine_id' => $routineId]);
+                
+                // 5. Finally delete the main routine record
+                $stmt5 = $pdo->prepare("DELETE FROM member_programhdr WHERE id = :id AND user_id = :user_id");
+                $result = $stmt5->execute([
+                    ':id' => $routineId,
+                    ':user_id' => $userId
+                ]);
+
+                if ($result) {
+                    $pdo->commit();
+                    respond(["success" => true, "message" => "Routine and all related data deleted successfully"]);
+                } else {
+                    $pdo->rollback();
+                    respond(["error" => "Failed to delete routine"]);
+                }
+
+            } catch (Exception $e) {
+                $pdo->rollback();
+                throw $e;
             }
 
         } catch (PDOException $e) {
             error_log("Database error in delete: " . $e->getMessage());
             respond(["error" => "Database error: " . $e->getMessage()]);
+        }
+        break;
+
+    case 'fetch_routine_details':
+        try {
+            $routineId = $_GET['routine_id'] ?? $input['routine_id'] ?? null;
+            $userId = validateUserId($_GET['user_id'] ?? $input['user_id'] ?? null);
+            
+            if (!$routineId) {
+                respond(["error" => "Missing routine ID"]);
+            }
+
+            error_log("Fetching detailed routine data for ID: $routineId, user: $userId");
+
+            // Get routine header
+            $stmt = $pdo->prepare("SELECT m.id, m.user_id, m.program_hdr_id, m.created_by, m.color, m.tags, m.goal, m.notes, m.completion_rate AS completionRate, m.scheduled_days AS scheduledDays, m.difficulty, m.total_sessions AS totalSessions, m.created_at, m.updated_at FROM member_programhdr m WHERE m.id = :routine_id AND m.user_id = :user_id");
+            $stmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
+            $stmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
+            $stmt->execute();
+            $routine = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$routine) {
+                respond(["error" => "Routine not found or unauthorized"]);
+            }
+
+            // Get workout details
+            $workoutStmt = $pdo->prepare("SELECT mpw.workout_details FROM member_program_workout mpw WHERE mpw.member_program_hdr_id = :routine_id ORDER BY mpw.id DESC LIMIT 1");
+            $workoutStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
+            $workoutStmt->execute();
+            $workoutData = $workoutStmt->fetch(PDO::FETCH_ASSOC);
+
+            if ($workoutData && !empty($workoutData['workout_details'])) {
+                $workoutDetails = json_decode($workoutData['workout_details'], true);
+                $routine['name'] = $workoutDetails['name'] ?? 'Routine #' . $routine['id'];
+                $routine['duration'] = $workoutDetails['duration'] ?? '30-45 min';
+            } else {
+                $routine['name'] = !empty($routine['goal']) ? $routine['goal'] : 'Routine #' . $routine['id'];
+                $routine['duration'] = '30-45 min';
+            }
+
+            // Get exercises with full details
+            $exerciseStmt = $pdo->prepare("
+                SELECT 
+                    e.id,
+                    e.name,
+                    e.description,
+                    e.image_url,
+                    e.video_url,
+                    e.instructions,
+                    e.benefits,
+                    mwe.sets,
+                    mwe.reps,
+                    mwe.weight,
+                    mpw.workout_details,
+                    GROUP_CONCAT(CONCAT(tm.name, ' (', etm.role, ')') SEPARATOR ', ') as target_muscle
+                FROM member_workout_exercise mwe
+                JOIN exercise e ON mwe.exercise_id = e.id
+                JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                LEFT JOIN exercise_target_muscle etm ON e.id = etm.exercise_id
+                LEFT JOIN target_muscle tm ON etm.muscle_id = tm.id
+                WHERE mpw.member_program_hdr_id = :routine_id
+                GROUP BY e.id, mwe.sets, mwe.reps, mwe.weight, mpw.workout_details
+                ORDER BY mwe.id
+            ");
+            $exerciseStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
+            $exerciseStmt->execute();
+            $exercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // Format exercises for Flutter
+            $formattedExercises = [];
+            foreach ($exercises as $exercise) {
+                // Check if we have individual set configurations stored in workout_details
+                $workoutDetails = json_decode($exercise['workout_details'] ?? '{}', true);
+                $exerciseId = $exercise['id'];
+                
+                $sets = [];
+                $setCount = (int)$exercise['sets'];
+                
+                if (isset($workoutDetails['exercise_set_configs'][$exerciseId])) {
+                    // Use the stored individual set configurations
+                    $setConfigs = $workoutDetails['exercise_set_configs'][$exerciseId];
+                    foreach ($setConfigs as $setConfig) {
+                        $sets[] = [
+                            'reps' => $setConfig['reps'],
+                            'weight' => $setConfig['weight'],
+                            'rpe' => 0,
+                            'duration' => '',
+                            'timestamp' => $setConfig['timestamp'] ?? date('c')
+                        ];
+                    }
+                    error_log("Using individual set configurations for exercise ID $exerciseId: " . json_encode($setConfigs));
+                } else {
+                    // Fallback to creating sets with default values
+                    for ($i = 0; $i < $setCount; $i++) {
+                        $sets[] = [
+                            'reps' => $exercise['reps'],
+                            'weight' => $exercise['weight'],
+                            'rpe' => 0,
+                            'duration' => '',
+                            'timestamp' => date('c') // ISO 8601 format
+                        ];
+                    }
+                    error_log("Using default set configuration for exercise ID $exerciseId");
+                }
+                
+                $formattedExercises[] = [
+                    'id' => (int)$exercise['id'],
+                    'name' => $exercise['name'],
+                    'description' => $exercise['description'] ?? '',
+                    'instructions' => $exercise['instructions'] ?? '',
+                    'benefits' => $exercise['benefits'] ?? '',
+                    'image_url' => $exercise['image_url'] ?? '',
+                    'video_url' => $exercise['video_url'] ?? '',
+                    'target_muscle' => $exercise['target_muscle'] ?? '',
+                    'category' => 'General',
+                    'difficulty' => 'Intermediate',
+                    'sets' => $sets, // Array of exercise sets
+                    'target_sets' => $setCount, // Number of sets
+                    'target_reps' => $exercise['reps'],
+                    'target_weight' => $exercise['weight'],
+                    'completed' => false
+                ];
+            }
+
+            $routine['exercises'] = count($formattedExercises); // Count of exercises
+            $routine['detailedExercises'] = $formattedExercises; // Full exercise details
+            $routine['tags'] = json_decode($routine['tags'] ?? '[]', true);
+            $routine['scheduledDays'] = json_decode($routine['scheduledDays'] ?? '[]', true);
+            $routine['lastPerformed'] = $routine['updated_at'] ?? 'Never';
+            $routine['exerciseList'] = implode(', ', array_column($formattedExercises, 'name'));
+            $routine['version'] = 1.0;
+            $routine['createdBy'] = 'Self';
+            $routine['createdById'] = 0;
+            $routine['createdByTypeId'] = 0;
+            $routine['category'] = 'self';
+
+            respond([
+                'success' => true,
+                'routine' => $routine
+            ]);
+
+        } catch (PDOException $e) {
+            error_log("Database error in fetch_routine_details: " . $e->getMessage());
+            respond(["error" => "Database error: " . $e->getMessage()]);
+        }
+        break;
+
+    case 'get_programs_for_scheduling':
+        try {
+            $userId = validateUserId($_GET['user_id'] ?? null);
+            
+            error_log("Fetching programs for scheduling for user ID: " . $userId);
+            
+            // Get ALL programs for this user (same logic as 'fetch' action)
+            $stmt = $pdo->prepare("
+                SELECT 
+                    mph.id as program_id,
+                    mph.goal,
+                    mph.difficulty,
+                    mph.created_at,
+                    mph.created_by,
+                    u.user_type_id as created_by_type_id,
+                    CONCAT(u.fname, ' ', u.lname) as created_by_name,
+                    COUNT(mpw.id) as total_workouts
+                FROM member_programhdr mph
+                LEFT JOIN member_program_workout mpw ON mph.id = mpw.member_program_hdr_id
+                LEFT JOIN user u ON mph.created_by = u.id
+                WHERE mph.user_id = :user_id
+                GROUP BY mph.id, mph.goal, mph.difficulty, mph.created_at, mph.created_by, u.user_type_id, u.fname, u.lname
+                ORDER BY mph.created_at DESC
+            ");
+            $stmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
+            $stmt->execute();
+            $programs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            
+            $programsForScheduling = [];
+            
+            foreach ($programs as $program) {
+                // Apply same filtering logic as coach_routines action
+                $isAccessible = false; // Default to false, then check access
+                $createdByTypeId = (int)($program['created_by_type_id'] ?? 0);
+                
+                // Check if it's an admin-created program (type 3) - always accessible
+                if ($createdByTypeId === 3) {
+                    $isAccessible = true;
+                }
+                // Check if it's a coach-created program (type 4) - validate connection
+                else if ($createdByTypeId === 4) {
+                    // If the program was created by the current user, treat it as a user program
+                    if ((int)$program['created_by'] === (int)$userId) {
+                        $isAccessible = true;
+                    } else {
+                        // Check coach connection status for programs created by other coaches
+                        $coachCheckStmt = $pdo->prepare("
+                            SELECT coach_approval, staff_approval, expires_at, session_package_count, monthly_rate
+                            FROM coach_member_list cml
+                            LEFT JOIN coaches c ON cml.coach_id = c.user_id
+                            WHERE cml.coach_id = :coach_id AND cml.member_id = :user_id
+                            ORDER BY cml.requested_at DESC LIMIT 1
+                        ");
+                        $coachCheckStmt->execute([
+                            ':coach_id' => $program['created_by'],
+                            ':user_id' => $userId
+                        ]);
+                        $coachConnection = $coachCheckStmt->fetch(PDO::FETCH_ASSOC);
+                        
+                        if ($coachConnection && 
+                            $coachConnection['coach_approval'] === 'approved' && 
+                            $coachConnection['staff_approval'] === 'approved') {
+                            
+                            $expiresAt = $coachConnection['expires_at'];
+                            if ($expiresAt) {
+                                $expirationDate = new DateTime($expiresAt);
+                                $now = new DateTime();
+                                
+                                if ($now <= $expirationDate) {
+                                    $isAccessible = true;
+                                }
+                            } else {
+                                // No expiration date - assume active
+                                $isAccessible = true;
+                            }
+                        }
+                    }
+                }
+                // Check if it's a user-created program (no created_by or null type_id)
+                else if (!$program['created_by'] || $createdByTypeId === 0 || $createdByTypeId === null) {
+                    $isAccessible = true;
+                }
+                
+                // Only include accessible programs
+                if ($isAccessible) {
+                    // Get workouts for this program
+                    $workoutStmt = $pdo->prepare("
+                        SELECT 
+                            mpw.id as workout_id,
+                            JSON_UNQUOTE(JSON_EXTRACT(mpw.workout_details, '$.name')) as name,
+                            JSON_UNQUOTE(JSON_EXTRACT(mpw.workout_details, '$.duration')) as duration
+                        FROM member_program_workout mpw
+                        WHERE mpw.member_program_hdr_id = :program_id
+                        ORDER BY mpw.id
+                    ");
+                    $workoutStmt->bindParam(':program_id', $program['program_id'], PDO::PARAM_INT);
+                    $workoutStmt->execute();
+                    $workouts = $workoutStmt->fetchAll(PDO::FETCH_ASSOC);
+                    
+                    // Clean up workout data
+                    foreach ($workouts as &$workout) {
+                        $workout['workout_id'] = (int)$workout['workout_id'];
+                        $workout['name'] = $workout['name'] ?: 'Workout ' . $workout['workout_id'];
+                        $workout['duration'] = $workout['duration'] ?: '30';
+                    }
+                    
+                    $programsForScheduling[] = [
+                        'program_id' => (int)$program['program_id'],
+                        'goal' => $program['goal'] ?: 'General Fitness',
+                        'difficulty' => $program['difficulty'] ?: 'Beginner',
+                        'total_workouts' => (int)$program['total_workouts'],
+                        'workouts' => $workouts,
+                        'created_at' => $program['created_at'],
+                        'created_by' => $program['created_by'],
+                        'created_by_type_id' => $program['created_by_type_id'],
+                        'created_by_name' => $program['created_by_name']
+                    ];
+                }
+            }
+            
+            error_log("Found " . count($programsForScheduling) . " programs for scheduling");
+            
+            respond([
+                'success' => true,
+                'programs' => $programsForScheduling
+            ]);
+            
+        } catch (PDOException $e) {
+            error_log("Database error in get_programs_for_scheduling: " . $e->getMessage());
+            respond(["error" => "Database error: " . $e->getMessage()]);
+        } catch (Exception $e) {
+            error_log("General error in get_programs_for_scheduling: " . $e->getMessage());
+            respond(["success" => false, "error" => $e->getMessage()]);
+        }
+        break;
+
+    case 'get_schedule':
+        try {
+            $userId = validateUserId($_GET['user_id'] ?? null);
+            $memberProgramId = $_GET['member_program_id'] ?? null;
+            
+            if (!$memberProgramId) {
+                respond(["error" => "Missing member_program_id"]);
+            }
+            
+            error_log("Fetching schedule for program: $memberProgramId, user: $userId");
+            
+            // Verify the program belongs to the user
+            $checkStmt = $pdo->prepare("SELECT user_id FROM member_programhdr WHERE id = :id");
+            $checkStmt->bindParam(':id', $memberProgramId);
+            $checkStmt->execute();
+            $program = $checkStmt->fetch(PDO::FETCH_ASSOC);
+            
+            if (!$program || $program['user_id'] != $userId) {
+                respond(["error" => "Program not found or unauthorized"]);
+            }
+            
+            // Get the weekly schedule for this program
+            $stmt = $pdo->prepare("
+                SELECT 
+                    mps.id as schedule_id,
+                    mps.day_of_week,
+                    mps.workout_id,
+                    mps.scheduled_time,
+                    mps.is_rest_day,
+                    mps.notes,
+                    mps.is_active,
+                    JSON_UNQUOTE(JSON_EXTRACT(mpw.workout_details, '$.name')) as workout_name,
+                    JSON_UNQUOTE(JSON_EXTRACT(mpw.workout_details, '$.duration')) as workout_duration
+                FROM member_program_schedule mps
+                LEFT JOIN member_program_workout mpw ON mps.workout_id = mpw.id
+                WHERE mps.member_program_hdr_id = :program_id
+                AND mps.is_active = 1
+                ORDER BY 
+                    CASE mps.day_of_week
+                        WHEN 'Monday' THEN 1
+                        WHEN 'Tuesday' THEN 2
+                        WHEN 'Wednesday' THEN 3
+                        WHEN 'Thursday' THEN 4
+                        WHEN 'Friday' THEN 5
+                        WHEN 'Saturday' THEN 6
+                        WHEN 'Sunday' THEN 7
+                    END
+            ");
+            $stmt->bindParam(':program_id', $memberProgramId, PDO::PARAM_INT);
+            $stmt->execute();
+            $scheduleItems = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            
+            // Format the weekly schedule
+            $weeklySchedule = [];
+            foreach ($scheduleItems as $item) {
+                $weeklySchedule[$item['day_of_week']] = [
+                    'schedule_id' => (int)$item['schedule_id'],
+                    'day_of_week' => $item['day_of_week'],
+                    'workout_id' => $item['workout_id'] ? (int)$item['workout_id'] : null,
+                    'workout_name' => $item['workout_name'],
+                    'workout_duration' => $item['workout_duration'],
+                    'scheduled_time' => $item['scheduled_time'],
+                    'is_rest_day' => (bool)$item['is_rest_day'],
+                    'notes' => $item['notes'],
+                    'is_active' => (bool)$item['is_active']
+                ];
+            }
+            
+            respond([
+                'success' => true,
+                'weekly_schedule' => $weeklySchedule
+            ]);
+            
+        } catch (PDOException $e) {
+            error_log("Database error in get_schedule: " . $e->getMessage());
+            respond(["error" => "Database error: " . $e->getMessage()]);
+        } catch (Exception $e) {
+            error_log("General error in get_schedule: " . $e->getMessage());
+            respond(["success" => false, "error" => $e->getMessage()]);
+        }
+        break;
+
+    case 'create_schedule':
+        try {
+            $input = json_decode(file_get_contents('php://input'), true);
+            $userId = validateUserId($input['user_id'] ?? null);
+            $memberProgramId = $input['member_program_id'] ?? null;
+            $schedule = $input['schedule'] ?? null;
+            
+            if (!$memberProgramId || !$schedule) {
+                respond(["error" => "Missing member_program_id or schedule data"]);
+            }
+            
+            // Verify the program belongs to the user
+            $checkStmt = $pdo->prepare("SELECT user_id FROM member_programhdr WHERE id = :id");
+            $checkStmt->bindParam(':id', $memberProgramId);
+            $checkStmt->execute();
+            $program = $checkStmt->fetch(PDO::FETCH_ASSOC);
+            
+            if (!$program || $program['user_id'] != $userId) {
+                respond(["error" => "Program not found or unauthorized"]);
+            }
+            
+            $pdo->beginTransaction();
+            
+            try {
+                // Delete existing schedule for this program
+                $deleteStmt = $pdo->prepare("DELETE FROM member_program_schedule WHERE member_program_hdr_id = :program_id");
+                $deleteStmt->execute([':program_id' => $memberProgramId]);
+                
+                // Insert new schedule
+                $insertStmt = $pdo->prepare("
+                    INSERT INTO member_program_schedule 
+                    (member_program_hdr_id, day_of_week, workout_id, scheduled_time, is_rest_day, notes) 
+                    VALUES (:program_id, :day_of_week, :workout_id, :scheduled_time, :is_rest_day, :notes)
+                ");
+                
+                foreach ($schedule as $day => $dayData) {
+                    $workoutId = $dayData['workout_id'] ?? null;
+                    $scheduledTime = $dayData['scheduled_time'] ?? '09:00:00';
+                    $isRestDay = $dayData['is_rest_day'] ?? false;
+                    $notes = $dayData['notes'] ?? null;
+                    
+                    $insertStmt->execute([
+                        ':program_id' => $memberProgramId,
+                        ':day_of_week' => $day,
+                        ':workout_id' => $workoutId,
+                        ':scheduled_time' => $isRestDay ? null : $scheduledTime,
+                        ':is_rest_day' => $isRestDay ? 1 : 0,
+                        ':notes' => $notes
+                    ]);
+                }
+                
+                $pdo->commit();
+                respond([
+                    "success" => true,
+                    "message" => "Schedule created successfully"
+                ]);
+                
+            } catch (Exception $e) {
+                $pdo->rollBack();
+                error_log("Error in create_schedule transaction: " . $e->getMessage());
+                throw $e;
+            }
+            
+        } catch (PDOException $e) {
+            error_log("Database error in create_schedule: " . $e->getMessage());
+            respond(["error" => "Database error: " . $e->getMessage()]);
+        } catch (Exception $e) {
+            error_log("General error in create_schedule: " . $e->getMessage());
+            respond(["success" => false, "error" => $e->getMessage()]);
         }
         break;
 

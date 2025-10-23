@@ -1887,6 +1887,8 @@ class DynamicSubscriptionCard extends StatelessWidget {
         return Color(0xFF45B7D1); // Blue
       case 3: // Non-Member Monthly Plan
         return Color(0xFF9B59B6); // Purple
+      case 6: // Day Pass
+        return Color(0xFFFF6B35); // Orange
       default:
         if (plan.isMemberOnly) {
           return Color(0xFFFFD700); // Gold for premium/member plans

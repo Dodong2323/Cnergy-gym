@@ -39,11 +39,11 @@ class ExerciseModel {
     return ExerciseModel(
       id: json['id'],
       name: json['name'] ?? '',
-      targetSets: json['target_sets'] ?? json['targetSets'] ?? 0,
-      targetReps: json['target_reps']?.toString() ?? json['targetReps']?.toString() ?? '',
-      targetWeight: json['target_weight']?.toString() ?? json['targetWeight']?.toString() ?? '',
+      targetSets: json['target_sets'] ?? json['targetSets'] ?? json['sets'] ?? 0,
+      targetReps: json['target_reps']?.toString() ?? json['targetReps']?.toString() ?? json['reps']?.toString() ?? '',
+      targetWeight: json['target_weight']?.toString() ?? json['targetWeight']?.toString() ?? json['weight']?.toString() ?? '',
       completedSets: json['completed_sets'] ?? json['completedSets'] ?? 0,
-      sets: json['sets'] != null
+      sets: json['sets'] is List
           ? (json['sets'] as List).map((s) => ExerciseSet.fromJson(s)).toList()
           : [],
       completed: json['completed'] ?? false,

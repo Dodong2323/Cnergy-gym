@@ -3,6 +3,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/member_model.dart';
 import '../models/routine.models.dart';
+import '../models/user_model.dart';
+import 'user_service.dart';
 import '../models/workout_session_model.dart';
 import '../models/goal_model.dart';
 
@@ -926,21 +928,147 @@ class CoachService {
       
       if (coachId == 0) return null;
       
+      // Get user data
+      final user = await UserService.fetchUser(coachId);
+      if (user == null) return null;
+      
+      // Get coach-specific data from the working API
       final response = await http.get(
-        Uri.parse('$baseUrl?action=coach-profile&coach_id=$coachId'),
+        Uri.parse('https://api.cnergy.site/coach_api.php?action=debug-coach&coach_id=$coachId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+      
+      Map<String, dynamic> coachData = {};
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['success'] == true && data['debug_info']['coach_data'] != null) {
+          coachData = data['debug_info']['coach_data'];
+        }
+      }
+      
+      // Get members count
+      final membersCount = await getCoachMembersCount();
+      
+      return {
+        'id': user.id,
+        'fname': user.fname,
+        'mname': user.mname,
+        'lname': user.lname,
+        'email': user.email,
+        'bday': user.bday.toIso8601String().split('T')[0],
+        'created_at': user.createdAt.toIso8601String(),
+        'specialty': coachData['specialty'] ?? 'General Fitness',
+        'bio': coachData['bio'] ?? 'Experienced fitness coach dedicated to helping clients achieve their goals.',
+        'monthly_rate': double.tryParse(coachData['monthly_rate']?.toString() ?? '0') ?? 0.0,
+        'session_package_rate': double.tryParse(coachData['session_package_rate']?.toString() ?? '0') ?? 0.0,
+        'session_package_count': int.tryParse(coachData['session_package_count']?.toString() ?? '0') ?? 0,
+        'per_session_rate': double.tryParse(coachData['per_session_rate']?.toString() ?? '0') ?? 0.0,
+        'rating': double.tryParse(coachData['rating']?.toString() ?? '0') ?? 0.0,
+        'total_ratings': membersCount?['total'] ?? 0,
+        'total_clients': int.tryParse(coachData['total_clients']?.toString() ?? '0') ?? 0,
+        'is_available': (coachData['is_available']?.toString() ?? '1') == '1',
+        'experience': coachData['experience'] ?? 'Beginner',
+        'image_url': coachData['image_url'] ?? '',
+        'certifications': _parseCertifications(coachData['certifications']),
+        'members_count': membersCount
+      };
+    } catch (e) {
+      print('Error fetching coach profile: $e');
+      return null;
+    }
+  }
+
+  // Helper method to parse certifications
+  static List<String> _parseCertifications(dynamic certifications) {
+    if (certifications == null) return [];
+    if (certifications is String) {
+      try {
+        final parsed = json.decode(certifications);
+        if (parsed is List) {
+          return parsed.map((e) => e.toString()).toList();
+        }
+      } catch (e) {
+        return [];
+      }
+    }
+    if (certifications is List) {
+      return certifications.map((e) => e.toString()).toList();
+    }
+    return [];
+  }
+
+  // Get coach members count
+  static Future<Map<String, dynamic>?> getCoachMembersCount() async {
+    try {
+      final coachId = await getCoachId();
+      
+      if (coachId == 0) return null;
+      
+      final response = await http.get(
+        Uri.parse('https://api.cnergy.site/coach_profile_api.php?action=get-members-count&coach_id=$coachId'),
         headers: {'Content-Type': 'application/json'},
       );
       
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         if (data['success'] == true) {
-          return data['profile'];
+          return data['members_count'];
         }
       }
       return null;
     } catch (e) {
-      print('Error fetching coach profile: $e');
+      print('Error fetching members count: $e');
       return null;
+    }
+  }
+
+  // Get coach ratings
+  static Future<Map<String, dynamic>?> getCoachRatings() async {
+    try {
+      final coachId = await getCoachId();
+      
+      if (coachId == 0) return null;
+      
+      final response = await http.get(
+        Uri.parse('https://api.cnergy.site/coach_profile_api.php?action=get-ratings&coach_id=$coachId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+      
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['success'] == true) {
+          return data['ratings'];
+        }
+      }
+      return null;
+    } catch (e) {
+      print('Error fetching ratings: $e');
+      return null;
+    }
+  }
+
+  // Get coach feedback
+  static Future<List<Map<String, dynamic>>> getCoachFeedback() async {
+    try {
+      final coachId = await getCoachId();
+      
+      if (coachId == 0) return [];
+      
+      final response = await http.get(
+        Uri.parse('https://api.cnergy.site/coach_profile_api.php?action=get-feedback&coach_id=$coachId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+      
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['success'] == true) {
+          return List<Map<String, dynamic>>.from(data['feedback']);
+        }
+      }
+      return [];
+    } catch (e) {
+      print('Error fetching feedback: $e');
+      return [];
     }
   }
 
@@ -1043,6 +1171,98 @@ class CoachService {
     } catch (e) {
       print('Error updating notification settings: $e');
       return false;
+    }
+  }
+
+  // Get archived members
+  static Future<List<MemberModel>> getArchivedMembers() async {
+    try {
+      final coachId = await getCoachId();
+      
+      if (coachId == 0) return [];
+      
+      final response = await http.get(
+        Uri.parse('$baseUrl?action=get-archived-members&coach_id=$coachId'),
+        headers: {'Content-Type': 'application/json'},
+      );
+      
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        if (data['success'] == true && data['members'] != null) {
+          return (data['members'] as List)
+              .map((memberData) => MemberModel.fromJson(memberData))
+              .toList();
+        }
+      }
+      return [];
+    } catch (e) {
+      print('Error fetching archived members: $e');
+      return [];
+    }
+  }
+
+  // Reactivate member
+  static Future<bool> reactivateMember({
+    required int memberId,
+    required int coachId,
+    required String expiresAt,
+    required int remainingSessions,
+    required String rateType,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl?action=reactivate-member'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({
+          'member_id': memberId,
+          'coach_id': coachId,
+          'expires_at': expiresAt,
+          'remaining_sessions': remainingSessions,
+          'rate_type': rateType,
+        }),
+      );
+      
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return data['success'] == true;
+      }
+      return false;
+    } catch (e) {
+      print('Error reactivating member: $e');
+      return false;
+    }
+  }
+
+  // Check and update expired subscriptions
+  static Future<Map<String, dynamic>?> checkExpiredSubscriptions() async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl?action=check-expired-subscriptions'),
+        headers: {'Content-Type': 'application/json'},
+      );
+      
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        return data;
+      }
+      return null;
+    } catch (e) {
+      print('Error checking expired subscriptions: $e');
+      return null;
+    }
+  }
+
+  // Refresh assigned members (triggers expiry check)
+  static Future<List<MemberModel>> refreshAssignedMembers() async {
+    try {
+      // First run expiry check
+      await checkExpiredSubscriptions();
+      
+      // Then fetch updated assigned members
+      return await getAssignedMembers();
+    } catch (e) {
+      print('Error refreshing assigned members: $e');
+      return [];
     }
   }
 }

@@ -190,6 +190,72 @@ switch ($action) {
         }
         break;
         
+    case 'check-expired-subscriptions':
+        if ($method === 'POST') {
+            checkAndUpdateExpiredSubscriptions($pdo);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'POST method required']);
+        }
+        break;
+        
+    case 'get-archived-members':
+        if ($method === 'GET' && isset($_GET['coach_id'])) {
+            getArchivedMembers($pdo, (int)$_GET['coach_id']);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'Coach ID required']);
+        }
+        break;
+        
+    case 'reactivate-member':
+        if ($method === 'POST') {
+            reactivateMember($pdo);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'POST method required']);
+        }
+        break;
+        
+    case 'disconnect-member':
+        if ($method === 'POST') {
+            disconnectMember($pdo);
+        } else {
+            echo json_encode(['success' => false, 'message' => 'POST method required']);
+        }
+        break;
+        
+    case 'test-sql':
+        try {
+            $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $username, $password);
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            
+            $stmt = $pdo->prepare("
+                SELECT 
+                    e.id,
+                    e.name,
+                    mwe.sets,
+                    mwe.reps,
+                    mwe.weight
+                FROM member_workout_exercise mwe
+                INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                INNER JOIN exercise e ON mwe.exercise_id = e.id
+                WHERE mpw.member_program_hdr_id = 69
+                LIMIT 1
+            ");
+            $stmt->execute();
+            $result = $stmt->fetch(PDO::FETCH_ASSOC);
+            
+            echo json_encode([
+                'success' => true, 
+                'message' => 'SQL test successful',
+                'result' => $result
+            ]);
+        } catch (Exception $e) {
+            echo json_encode([
+                'success' => false, 
+                'message' => 'SQL test failed: ' . $e->getMessage()
+            ]);
+        }
+        break;
+        
     default:
         echo json_encode(['success' => false, 'message' => 'Invalid endpoint']);
         break;
@@ -198,64 +264,122 @@ switch ($action) {
 // === FUNCTIONS ===
 function fetchCoaches($pdo) {
     try {
-        $stmt = $pdo->prepare("
-            SELECT 
-                u.id AS id,
-                CONCAT(u.fname, ' ', u.lname) AS name,
-                u.email,
-                u.gender_id,
-                u.bday,
-                u.created_at,
-                c.id AS coach_id,
-                c.specialty,
-                c.bio,
-                c.hourly_rate,
-                c.monthly_rate,
-                c.session_package_rate,
-                c.session_package_count,
-                c.rating,
-                c.total_clients,
-                c.is_available,
-                c.experience,
-                c.image_url,
-                c.certifications
-            FROM user u
-            INNER JOIN coaches c ON u.id = c.user_id
-            WHERE u.user_type_id = 3
-            ORDER BY u.id DESC
-        ");
+        // First, let's check what columns actually exist in the coaches table
+        $columnsStmt = $pdo->query("DESCRIBE coaches");
+        $columns = $columnsStmt->fetchAll(PDO::FETCH_COLUMN);
+        error_log("Available columns in coaches table: " . json_encode($columns));
+        
+        // Build the SELECT query dynamically based on available columns
+        $selectFields = [
+            "u.id AS id",
+            "CONCAT(u.fname, ' ', u.lname) AS name",
+            "u.email",
+            "u.gender_id",
+            "u.bday",
+            "u.created_at",
+            "c.id AS coach_id"
+        ];
+        
+        // Add coach fields only if they exist
+        $coachFields = [
+            'specialty' => 'General Fitness',
+            'bio' => 'Experienced fitness coach dedicated to helping clients achieve their goals.',
+            'hourly_rate' => 0.0,
+            'monthly_rate' => 0.0,
+            'session_package_rate' => 0.0,
+            'session_package_count' => 0,
+            'per_session_rate' => 0.0,  // Alternative column name
+            'package_rate' => 0.0,      // Alternative column name
+            'package_count' => 0,       // Alternative column name
+            'monthly_plan_rate' => 0.0, // Alternative column name
+            'rating' => 0.0,
+            'total_clients' => 0,
+            'is_available' => 1,
+            'experience' => '3+ years',
+            'image_url' => '',
+            'certifications' => '["CPT", "Fitness Trainer"]'
+        ];
+        
+        foreach ($coachFields as $field => $defaultValue) {
+            if (in_array($field, $columns)) {
+                if (is_string($defaultValue)) {
+                    $selectFields[] = "COALESCE(c.$field, '$defaultValue') AS $field";
+                } else {
+                    $selectFields[] = "COALESCE(c.$field, $defaultValue) AS $field";
+                }
+            } else {
+                // Field doesn't exist, use default value
+                if (is_string($defaultValue)) {
+                    $selectFields[] = "'$defaultValue' AS $field";
+                } else {
+                    $selectFields[] = "$defaultValue AS $field";
+                }
+            }
+        }
+        
+        $sql = "SELECT " . implode(", ", $selectFields) . "
+                FROM user u
+                INNER JOIN coaches c ON u.id = c.user_id
+                WHERE u.user_type_id = 3
+                ORDER BY u.id DESC";
+        
+        error_log("Generated SQL: " . $sql);
+        
+        $stmt = $pdo->prepare($sql);
         $stmt->execute();
         $coaches = $stmt->fetchAll(PDO::FETCH_ASSOC);
         
         foreach ($coaches as &$coach) {
-            // Cast numeric fields
-            $coach['id'] = (int)$coach['id'];
-            $coach['gender_id'] = (int)$coach['gender_id'];
-            $coach['coach_id'] = (int)$coach['coach_id'];
+            // Map alternative column names to expected field names
+            if (isset($coach['per_session_rate']) && $coach['per_session_rate'] > 0) {
+                $coach['hourly_rate'] = (float)$coach['per_session_rate'];
+            }
+            if (isset($coach['package_rate']) && $coach['package_rate'] > 0) {
+                $coach['session_package_rate'] = (float)$coach['package_rate'];
+            }
+            if (isset($coach['package_count']) && $coach['package_count'] > 0) {
+                $coach['session_package_count'] = (int)$coach['package_count'];
+            }
+            if (isset($coach['monthly_plan_rate']) && $coach['monthly_plan_rate'] > 0) {
+                $coach['monthly_rate'] = (float)$coach['monthly_plan_rate'];
+            }
+            
+            // Cast numeric fields safely
+            $coach['id'] = (int)($coach['id'] ?? 0);
+            $coach['gender_id'] = (int)($coach['gender_id'] ?? 0);
+            $coach['coach_id'] = (int)($coach['coach_id'] ?? 0);
             $coach['total_clients'] = (int)($coach['total_clients'] ?? 0);
             $coach['rating'] = (float)($coach['rating'] ?? 0.0);
             $coach['hourly_rate'] = (float)($coach['hourly_rate'] ?? 0.0);
-            $coach['monthly_rate'] = $coach['monthly_rate'] !== null ? (float)$coach['monthly_rate'] : null;
-            $coach['session_package_rate'] = $coach['session_package_rate'] !== null ? (float)$coach['session_package_rate'] : null;
-            $coach['session_package_count'] = $coach['session_package_count'] !== null ? (int)$coach['session_package_count'] : null;
+            $coach['monthly_rate'] = (float)($coach['monthly_rate'] ?? 0.0);
+            $coach['session_package_rate'] = (float)($coach['session_package_rate'] ?? 0.0);
+            $coach['session_package_count'] = (int)($coach['session_package_count'] ?? 0);
             $coach['is_available'] = (bool)($coach['is_available'] ?? true);
             
             // Handle certifications - convert from string to array if needed
             if (isset($coach['certifications']) && is_string($coach['certifications'])) {
-                $coach['certifications'] = json_decode($coach['certifications'], true) ?? ['CPT', 'Fitness Trainer'];
+                $decoded = json_decode($coach['certifications'], true);
+                $coach['certifications'] = is_array($decoded) ? $decoded : ['CPT', 'Fitness Trainer'];
             } else {
-                $coach['certifications'] = $coach['certifications'] ?? ['CPT', 'Fitness Trainer'];
+                $coach['certifications'] = is_array($coach['certifications']) ? $coach['certifications'] : ['CPT', 'Fitness Trainer'];
             }
             
             // Ensure required fields have values
-            $coach['specialty'] = $coach['specialty'] ?? 'General Fitness';
-            $coach['bio'] = $coach['bio'] ?? 'Experienced fitness coach dedicated to helping clients achieve their goals.';
-            $coach['experience'] = $coach['experience'] ?? '3+ years';
-            $coach['image_url'] = $coach['image_url'] ?? '';
+            $coach['specialty'] = (string)($coach['specialty'] ?? 'General Fitness');
+            $coach['bio'] = (string)($coach['bio'] ?? 'Experienced fitness coach dedicated to helping clients achieve their goals.');
+            $coach['experience'] = (string)($coach['experience'] ?? '3+ years');
+            $coach['image_url'] = (string)($coach['image_url'] ?? '');
+            $coach['name'] = (string)($coach['name'] ?? 'Unknown Coach');
+            $coach['email'] = (string)($coach['email'] ?? '');
         }
         
         // Debug logging
         error_log("Fetched coaches with pricing data: " . json_encode($coaches));
+        
+        // Additional debug for session package data
+        foreach ($coaches as $coach) {
+            error_log("Coach {$coach['name']}: hourly_rate={$coach['hourly_rate']}, monthly_rate={$coach['monthly_rate']}, session_package_rate={$coach['session_package_rate']}, session_package_count={$coach['session_package_count']}");
+        }
         
         echo json_encode([
             'success' => true,
@@ -263,9 +387,17 @@ function fetchCoaches($pdo) {
         ]);
     } catch (PDOException $e) {
         error_log("Error in fetchCoaches: " . $e->getMessage());
+        error_log("SQL Error Code: " . $e->getCode());
         echo json_encode([
             'success' => false,
-            'message' => 'Error fetching coaches: ' . $e->getMessage()
+            'message' => 'Error fetching coaches: ' . $e->getMessage(),
+            'error_code' => $e->getCode()
+        ]);
+    } catch (Exception $e) {
+        error_log("General error in fetchCoaches: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Unexpected error fetching coaches: ' . $e->getMessage()
         ]);
     }
 }
@@ -539,6 +671,21 @@ function getCoachAssignedMembers($pdo, $coachId) {
     try {
         error_log("Getting assigned members for coach ID: $coachId");
         
+        // First, check for disconnected members with active subscriptions and reactivate them
+        $reactivateStmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET status = 'active' 
+            WHERE coach_id = ? 
+            AND status = 'disconnected' 
+            AND expires_at IS NOT NULL 
+            AND expires_at > NOW()
+        ");
+        $reactivateStmt->execute([$coachId]);
+        $reactivatedCount = $reactivateStmt->rowCount();
+        if ($reactivatedCount > 0) {
+            error_log("Reactivated $reactivatedCount disconnected members with active subscriptions");
+        }
+        
         $stmt = $pdo->prepare("
             SELECT 
                 cml.id as request_id,
@@ -681,13 +828,50 @@ function getMemberRoutines($pdo, $memberId, $coachId = 0) {
             } else {
                 $routine['tags'] = [];
             }
+            
+            // Get detailed exercises for this routine
+            error_log("DEBUG - Getting exercises for routine ID: " . $routine['routine_id']);
+            $exerciseStmt = $pdo->prepare("
+                SELECT 
+                    e.id,
+                    e.name,
+                    mwe.sets,
+                    mwe.reps,
+                    mwe.weight
+                FROM member_workout_exercise mwe
+                INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                INNER JOIN exercise e ON mwe.exercise_id = e.id
+                WHERE mpw.member_program_hdr_id = ?
+                ORDER BY mwe.id
+            ");
+            $exerciseStmt->execute([$routine['routine_id']]);
+            $detailedExercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+            error_log("DEBUG - Found " . count($detailedExercises) . " exercises for routine " . $routine['routine_id']);
+            
+            // Convert to ExerciseModel format
+            $routine['detailedExercises'] = array_map(function($exercise) {
+                return [
+                    'id' => (int)$exercise['id'],
+                    'name' => $exercise['name'],
+                    'description' => '',
+                    'imageUrl' => '',
+                    'videoUrl' => '',
+                    'sets' => (int)$exercise['sets'],
+                    'reps' => (int)$exercise['reps'],
+                    'weight' => (float)$exercise['weight'],
+                    'restTime' => 60, // Default rest time since column doesn't exist
+                    'notes' => '', // Notes column doesn't exist
+                ];
+            }, $detailedExercises);
+            error_log("DEBUG - Processed " . count($routine['detailedExercises']) . " detailed exercises");
         }
         
         echo json_encode([
             'success' => true,
             'routines' => $routines,
             'member_id' => $memberId,
-            'coach_id' => $coachId
+            'coach_id' => $coachId,
+            'debug' => 'Updated version - rest_time and notes removed'
         ]);
         
     } catch (PDOException $e) {
@@ -885,6 +1069,42 @@ function getCoachCreatedRoutines($pdo, $memberId) {
             } else {
                 $routine['tags'] = [];
             }
+            
+            // Get detailed exercises for this routine
+            $exerciseStmt = $pdo->prepare("
+                SELECT 
+                    e.id,
+                    e.name,
+                    e.description,
+                    e.image_url,
+                    e.video_url,
+                    mwe.sets,
+                    mwe.reps,
+                    mwe.weight
+                FROM member_workout_exercise mwe
+                INNER JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                INNER JOIN exercise e ON mwe.exercise_id = e.id
+                WHERE mpw.member_program_hdr_id = ?
+                ORDER BY mwe.id
+            ");
+            $exerciseStmt->execute([$routine['routine_id']]);
+            $detailedExercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+            
+            // Convert to ExerciseModel format
+            $routine['detailedExercises'] = array_map(function($exercise) {
+                return [
+                    'id' => (int)$exercise['id'],
+                    'name' => $exercise['name'],
+                    'description' => $exercise['description'] ?? '',
+                    'imageUrl' => $exercise['image_url'] ?? '',
+                    'videoUrl' => $exercise['video_url'] ?? '',
+                    'sets' => (int)$exercise['sets'],
+                    'reps' => (int)$exercise['reps'],
+                    'weight' => (float)$exercise['weight'],
+                    'restTime' => 60, // Default rest time since column doesn't exist
+                    'notes' => '', // Notes column doesn't exist
+                ];
+            }, $detailedExercises);
         }
         
         echo json_encode([
@@ -1728,6 +1948,311 @@ function getUserCoachRequest($pdo, $userId) {
         echo json_encode([
             'success' => false,
             'message' => 'Error fetching user coach request: ' . $e->getMessage()
+        ]);
+    }
+}
+
+// === EXPIRY DETECTION AND ARCHIVE FUNCTIONS ===
+
+function checkAndUpdateExpiredSubscriptions($pdo) {
+    try {
+        error_log("Starting automatic expiry check...");
+        
+        $expiredCount = 0;
+        $updatedMembers = [];
+        
+        // 1. Check for time-based expiry (1 month for session packages)
+        $timeExpiredStmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET remaining_sessions = 0, 
+                status = 'expired'
+            WHERE rate_type = 'package' 
+              AND remaining_sessions > 0
+              AND status = 'active'
+              AND requested_at <= DATE_SUB(NOW(), INTERVAL 1 MONTH)
+        ");
+        $timeExpiredStmt->execute();
+        $timeExpiredCount = $timeExpiredStmt->rowCount();
+        
+        if ($timeExpiredCount > 0) {
+            error_log("Time-based expiry: Updated $timeExpiredCount session packages");
+        }
+        
+        // 2. Check for session count expiry (remaining_sessions = 0)
+        $sessionExpiredStmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET status = 'expired'
+            WHERE rate_type = 'package' 
+              AND remaining_sessions = 0
+              AND status = 'active'
+        ");
+        $sessionExpiredStmt->execute();
+        $sessionExpiredCount = $sessionExpiredStmt->rowCount();
+        
+        if ($sessionExpiredCount > 0) {
+            error_log("Session count expiry: Updated $sessionExpiredCount packages");
+        }
+        
+        // 3. Check for date-based expiry (expires_at passed) - for ALL rate types
+        // Only set remaining_sessions to 0, don't change status to expired
+        $dateExpiredStmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET remaining_sessions = 0
+            WHERE expires_at IS NOT NULL
+              AND expires_at < NOW()
+              AND status = 'active'
+              AND remaining_sessions > 0
+        ");
+        $dateExpiredStmt->execute();
+        $dateExpiredCount = $dateExpiredStmt->rowCount();
+        
+        if ($dateExpiredCount > 0) {
+            error_log("Date-based expiry: Updated $dateExpiredCount subscriptions (sessions set to 0)");
+        }
+        
+        // 4. Additional check: Look for any members that should be expired based on subscription table
+        // Only set remaining_sessions to 0, don't change status to expired
+        $subscriptionExpiredStmt = $pdo->prepare("
+            UPDATE coach_member_list cml
+            JOIN subscription s ON cml.member_id = s.user_id
+            SET cml.remaining_sessions = 0
+            WHERE s.status_id = 3  -- expired status in subscription table
+              AND cml.status = 'active'
+              AND cml.remaining_sessions > 0
+        ");
+        $subscriptionExpiredStmt->execute();
+        $subscriptionExpiredCount = $subscriptionExpiredStmt->rowCount();
+        
+        if ($subscriptionExpiredCount > 0) {
+            error_log("Subscription table expiry: Updated $subscriptionExpiredCount members (sessions set to 0)");
+        }
+        
+        // 5. Check for members with expired end_date in subscription table
+        // Only set remaining_sessions to 0, don't change status to expired
+        $endDateExpiredStmt = $pdo->prepare("
+            UPDATE coach_member_list cml
+            JOIN subscription s ON cml.member_id = s.user_id
+            SET cml.remaining_sessions = 0
+            WHERE s.end_date < CURDATE()
+              AND s.status_id = 2  -- active status
+              AND cml.status = 'active'
+              AND cml.remaining_sessions > 0
+        ");
+        $endDateExpiredStmt->execute();
+        $endDateExpiredCount = $endDateExpiredStmt->rowCount();
+        
+        if ($endDateExpiredCount > 0) {
+            error_log("End date expiry: Updated $endDateExpiredCount members (sessions set to 0)");
+        }
+        
+        $totalExpired = $timeExpiredCount + $sessionExpiredCount + $dateExpiredCount + $subscriptionExpiredCount + $endDateExpiredCount;
+        
+        // Get details of expired members for logging
+        if ($totalExpired > 0) {
+            $expiredDetailsStmt = $pdo->prepare("
+                SELECT cml.id, cml.member_id, cml.coach_id, cml.rate_type, 
+                       cml.remaining_sessions, cml.expires_at,
+                       CONCAT(u.fname, ' ', u.lname) as member_name,
+                       CONCAT(coach.fname, ' ', coach.lname) as coach_name
+                FROM coach_member_list cml
+                JOIN user u ON cml.member_id = u.id
+                JOIN user coach ON cml.coach_id = coach.id
+                WHERE cml.status = 'expired'
+                AND cml.requested_at >= DATE_SUB(NOW(), INTERVAL 1 MINUTE)
+                ORDER BY cml.requested_at DESC
+            ");
+            $expiredDetailsStmt->execute();
+            $expiredMembers = $expiredDetailsStmt->fetchAll(PDO::FETCH_ASSOC);
+            
+            foreach ($expiredMembers as $member) {
+                error_log("Expired: Member {$member['member_name']} with Coach {$member['coach_name']} - Type: {$member['rate_type']}");
+            }
+        }
+        
+        echo json_encode([
+            'success' => true,
+            'message' => 'Expiry check completed successfully',
+            'expired_count' => $totalExpired,
+            'time_expired' => $timeExpiredCount,
+            'session_expired' => $sessionExpiredCount,
+            'date_expired' => $dateExpiredCount,
+            'subscription_expired' => $subscriptionExpiredCount,
+            'end_date_expired' => $endDateExpiredCount,
+            'expired_members' => $expiredMembers ?? []
+        ]);
+        
+    } catch (PDOException $e) {
+        error_log("ERROR - Expiry check failed: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error during expiry check: ' . $e->getMessage()
+        ]);
+    }
+}
+
+function getArchivedMembers($pdo, $coachId) {
+    try {
+        error_log("Getting archived members for coach ID: $coachId");
+        
+        // Query to get truly archived members - only those with expired subscriptions
+        $stmt = $pdo->prepare("
+            SELECT 
+                cml.id as request_id,
+                cml.status,
+                cml.coach_approval,
+                cml.staff_approval,
+                cml.requested_at,
+                cml.coach_approved_at,
+                cml.staff_approved_at,
+                cml.expires_at,
+                cml.remaining_sessions,
+                cml.rate_type,
+                u.id,
+                u.fname,
+                u.mname,
+                u.lname,
+                u.email,
+                u.bday,
+                u.created_at as join_date,
+                'Basic' as membership_type
+            FROM coach_member_list cml
+            JOIN user u ON cml.member_id = u.id
+            WHERE cml.coach_id = ? 
+            AND (
+                cml.status = 'expired'
+                OR (cml.expires_at IS NOT NULL AND cml.expires_at < NOW())
+            )
+            ORDER BY cml.requested_at DESC
+        ");
+        $stmt->execute([$coachId]);
+        $members = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        
+        error_log("Found " . count($members) . " archived members for coach $coachId");
+        
+        // Cast data types properly
+        foreach ($members as &$member) {
+            $member = castMemberData($member);
+            $member['coach_id'] = $coachId;
+            // Add expired_at field manually
+            $member['expired_at'] = $member['requested_at'];
+        }
+        
+        echo json_encode([
+            'success' => true,
+            'members' => $members
+        ]);
+    } catch (PDOException $e) {
+        error_log("Error in getArchivedMembers: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Error fetching archived members: ' . $e->getMessage()
+        ]);
+    }
+}
+
+function reactivateMember($pdo) {
+    try {
+        $input = json_decode(file_get_contents('php://input'), true);
+        $memberId = $input['member_id'] ?? null;
+        $coachId = $input['coach_id'] ?? null;
+        $newExpiresAt = $input['expires_at'] ?? null;
+        $newRemainingSessions = $input['remaining_sessions'] ?? null;
+        $newRateType = $input['rate_type'] ?? 'hourly';
+        
+        if (!$memberId || !$coachId) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Member ID and Coach ID are required'
+            ]);
+            return;
+        }
+        
+        error_log("Reactivating member $memberId with coach $coachId");
+        
+        // Update the member's status and subscription details
+        $stmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET status = 'active',
+                expires_at = ?,
+                remaining_sessions = ?,
+                rate_type = ?,
+                requested_at = NOW()
+            WHERE member_id = ? AND coach_id = ? AND status = 'expired'
+        ");
+        
+        $result = $stmt->execute([
+            $newExpiresAt, 
+            $newRemainingSessions, 
+            $newRateType, 
+            $memberId, 
+            $coachId
+        ]);
+        
+        if ($result && $stmt->rowCount() > 0) {
+            error_log("Successfully reactivated member $memberId with coach $coachId");
+            echo json_encode([
+                'success' => true,
+                'message' => 'Member reactivated successfully'
+            ]);
+        } else {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Failed to reactivate member or member not found'
+            ]);
+        }
+        
+    } catch (PDOException $e) {
+        error_log("ERROR - Reactivation failed: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error during reactivation: ' . $e->getMessage()
+        ]);
+    }
+}
+
+function disconnectMember($pdo) {
+    try {
+        $input = json_decode(file_get_contents('php://input'), true);
+        $memberId = $input['member_id'] ?? null;
+        $coachId = $input['coach_id'] ?? null;
+        
+        if (!$memberId || !$coachId) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Member ID and Coach ID are required'
+            ]);
+            return;
+        }
+        
+        error_log("Disconnecting member $memberId from coach $coachId");
+        
+        // Update the member's status to disconnected
+        $stmt = $pdo->prepare("
+            UPDATE coach_member_list 
+            SET status = 'disconnected'
+            WHERE member_id = ? AND coach_id = ? AND status = 'active'
+        ");
+        
+        $result = $stmt->execute([$memberId, $coachId]);
+        
+        if ($result && $stmt->rowCount() > 0) {
+            error_log("Successfully disconnected member $memberId from coach $coachId");
+            echo json_encode([
+                'success' => true,
+                'message' => 'Member disconnected successfully'
+            ]);
+        } else {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Failed to disconnect member or member not found'
+            ]);
+        }
+        
+    } catch (PDOException $e) {
+        error_log("ERROR - Disconnect failed: " . $e->getMessage());
+        echo json_encode([
+            'success' => false,
+            'message' => 'Database error during disconnect: ' . $e->getMessage()
         ]);
     }
 }

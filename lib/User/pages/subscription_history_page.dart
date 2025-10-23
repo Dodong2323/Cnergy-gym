@@ -14,6 +14,11 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
   Map<String, dynamic>? _subscriptionData;
   Map<String, dynamic>? _currentSubscription;
   int _userId = 0;
+  
+  // Filter state
+  String _selectedFilter = 'All';
+  List<String> _filterOptions = ['All', 'Active', 'Pending Approval', 'Approved', 'Declined', 'Expired'];
+  List<Map<String, dynamic>> _filteredRequests = [];
 
   @override
   void initState() {
@@ -44,6 +49,7 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
           _subscriptionData = historyData;
           _currentSubscription = currentData;
           _isLoading = false;
+          _applyFilter(); // Apply filter after loading data
         });
       } else {
         print('Debug: User ID is 0 or invalid, skipping data fetch');
@@ -58,6 +64,30 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
       setState(() {
         _isLoading = false;
       });
+    }
+  }
+
+  void _applyFilter() {
+    if (_subscriptionData == null) return;
+    
+    final requests = _subscriptionData!['requests'] as List<dynamic>? ?? [];
+    
+    // Sort by newest first (assuming there's a date field)
+    List<Map<String, dynamic>> sortedRequests = List<Map<String, dynamic>>.from(requests);
+    sortedRequests.sort((a, b) {
+      final dateA = DateTime.tryParse(a['requested_at'] ?? '') ?? DateTime(1970);
+      final dateB = DateTime.tryParse(b['requested_at'] ?? '') ?? DateTime(1970);
+      return dateB.compareTo(dateA); // Newest first
+    });
+    
+    // Apply filter
+    if (_selectedFilter == 'All') {
+      _filteredRequests = sortedRequests;
+    } else {
+      _filteredRequests = sortedRequests.where((request) {
+        final status = request['status_display'] ?? '';
+        return status.toLowerCase() == _selectedFilter.toLowerCase();
+      }).toList();
     }
   }
 
@@ -115,6 +145,8 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
             _buildCurrentSubscriptionCard(),
             const SizedBox(height: 20),
             _buildSectionTitle('Request History'),
+            const SizedBox(height: 12),
+            _buildFilterDropdown(),
             const SizedBox(height: 12),
             _buildRequestsList(),
           ],
@@ -400,7 +432,7 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
               Expanded(
                 child: _buildInfoItem(
                   'Price',
-                  '\$${subscription['price'] ?? '0'}',
+                  '₱${subscription['price'] ?? '0'}',
                   Icons.attach_money,
                 ),
               ),
@@ -493,21 +525,135 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
     );
   }
 
+  Widget _buildFilterDropdown() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFF2D2D2D),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF4CAF50).withOpacity(0.3),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.filter_list,
+            color: const Color(0xFF4CAF50),
+            size: 20,
+          ),
+          const SizedBox(width: 12),
+          Text(
+            'Filter:',
+            style: GoogleFonts.poppins(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: _selectedFilter,
+                dropdownColor: const Color(0xFF2D2D2D),
+                icon: Icon(
+                  Icons.arrow_drop_down,
+                  color: const Color(0xFF4CAF50),
+                ),
+                style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontSize: 14,
+                ),
+                items: _filterOptions.map((String value) {
+                  return DropdownMenuItem<String>(
+                    value: value,
+                    child: Text(
+                      value,
+                      style: GoogleFonts.poppins(
+                        color: Colors.white,
+                        fontSize: 14,
+                      ),
+                    ),
+                  );
+                }).toList(),
+                onChanged: (String? newValue) {
+                  if (newValue != null) {
+                    setState(() {
+                      _selectedFilter = newValue;
+                      _applyFilter();
+                    });
+                  }
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRequestsList() {
-    final requests = _subscriptionData!['requests'] as List<dynamic>? ?? [];
-    
-    if (requests.isEmpty) {
+    if (_filteredRequests.isEmpty) {
       return _buildEmptyState();
     }
 
-    return ListView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: requests.length,
-      itemBuilder: (context, index) {
-        final request = requests[index];
-        return _buildRequestCard(request);
-      },
+    return Column(
+      children: [
+        // Show count of filtered results
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF4CAF50).withOpacity(0.1),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.info_outline,
+                color: const Color(0xFF4CAF50),
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Showing ${_filteredRequests.length} ${_filteredRequests.length == 1 ? 'request' : 'requests'}',
+                style: GoogleFonts.poppins(
+                  color: const Color(0xFF4CAF50),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              if (_selectedFilter != 'All') ...[
+                const SizedBox(width: 8),
+                Text(
+                  '(${_selectedFilter.toLowerCase()})',
+                  style: GoogleFonts.poppins(
+                    color: const Color(0xFF4CAF50).withOpacity(0.7),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Scrollable list
+        Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.6, // Limit height to 60% of screen
+          ),
+          child: ListView.builder(
+            shrinkWrap: true,
+            physics: const AlwaysScrollableScrollPhysics(),
+            itemCount: _filteredRequests.length,
+            itemBuilder: (context, index) {
+              final request = _filteredRequests[index];
+              return _buildRequestCard(request);
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -633,6 +779,14 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
   }
 
   Widget _buildEmptyState() {
+    final isFiltered = _selectedFilter != 'All';
+    final message = isFiltered 
+        ? 'No ${_selectedFilter.toLowerCase()} requests found'
+        : 'No subscription requests found';
+    final subMessage = isFiltered
+        ? 'Try changing the filter to see more results'
+        : 'Your subscription requests will appear here when you make them';
+    
     return Container(
       padding: const EdgeInsets.all(40),
       child: Column(
@@ -644,16 +798,17 @@ class _SubscriptionHistoryPageState extends State<SubscriptionHistoryPage> {
           ),
           const SizedBox(height: 16),
           Text(
-            'No Requests Found',
+            message,
             style: GoogleFonts.poppins(
               color: Colors.white,
               fontSize: 18,
               fontWeight: FontWeight.w600,
             ),
+            textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
           Text(
-            'You haven\'t made any coach requests yet.',
+            subMessage,
             style: GoogleFonts.poppins(
               color: const Color(0xFFB0B0B0),
               fontSize: 14,
