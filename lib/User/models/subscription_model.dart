@@ -7,10 +7,17 @@ class SubscriptionPlan {
   final double? discountedPrice;
   final bool isMemberOnly;
   final int durationMonths;
+  final int? durationDays; // New field for day-based plans
   final bool isAvailable;
   final String? unavailableReason;
   final String? description;
   final List<Feature> features;
+  
+  // New lock-related fields
+  final bool isLocked;
+  final String? lockReason;
+  final String? lockMessage;
+  final String? lockIcon;
 
   SubscriptionPlan({
     required this.id,
@@ -19,10 +26,15 @@ class SubscriptionPlan {
     this.discountedPrice,
     required this.isMemberOnly,
     this.durationMonths = 1,
+    this.durationDays,
     this.isAvailable = true,
     this.unavailableReason,
     this.description,
     required this.features,
+    this.isLocked = false,
+    this.lockReason,
+    this.lockMessage,
+    this.lockIcon,
   });
 
   factory SubscriptionPlan.fromJson(Map<String, dynamic> json) {
@@ -35,6 +47,9 @@ class SubscriptionPlan {
           : null,
       isMemberOnly: json['is_member_only'] == 1 || json['is_member_only'] == true,
       durationMonths: int.tryParse(json['duration_months']?.toString() ?? '1') ?? 1,
+      durationDays: json['duration_days'] != null 
+          ? int.tryParse(json['duration_days'].toString())
+          : null,
       isAvailable: json['is_available'] == true,
       unavailableReason: json['unavailable_reason']?.toString(),
       description: json['description']?.toString(),
@@ -42,6 +57,11 @@ class SubscriptionPlan {
               ?.map((featureJson) => Feature.fromJson(featureJson))
               .toList() ??
           [],
+      // New lock-related fields
+      isLocked: json['is_locked'] == true,
+      lockReason: json['lock_reason']?.toString(),
+      lockMessage: json['lock_message']?.toString(),
+      lockIcon: json['lock_icon']?.toString(),
     );
   }
 
@@ -53,10 +73,15 @@ class SubscriptionPlan {
       'discounted_price': discountedPrice,
       'is_member_only': isMemberOnly,
       'duration_months': durationMonths,
+      'duration_days': durationDays,
       'is_available': isAvailable,
       'unavailable_reason': unavailableReason,
       'description': description,
       'features': features.map((feature) => feature.toJson()).toList(),
+      'is_locked': isLocked,
+      'lock_reason': lockReason,
+      'lock_message': lockMessage,
+      'lock_icon': lockIcon,
     };
   }
 
@@ -86,12 +111,17 @@ class SubscriptionPlan {
     if (planName.toLowerCase().contains('member fee')) {
       return '1 Year';
     }
+    if (durationDays != null && durationDays! > 0) {
+      return durationDays == 1 ? '1 Day' : '$durationDays Days';
+    }
     return durationMonths == 1 ? '1 Month' : '$durationMonths Months';
   }
 
   String getPlanTypeText() {
     if (planName.toLowerCase().contains('member fee')) {
       return 'Annual Membership';
+    } else if (planName.toLowerCase().contains('day pass')) {
+      return 'Day Pass';
     } else if (isMemberOnly) {
       return 'Member Monthly Plan';
     } else {
@@ -100,7 +130,8 @@ class SubscriptionPlan {
   }
 
   bool get isMembershipPlan => planName.toLowerCase().contains('member fee');
-  bool get isMonthlyPlan => !isMembershipPlan;
+  bool get isDayPassPlan => planName.toLowerCase().contains('day pass');
+  bool get isMonthlyPlan => !isMembershipPlan && !isDayPassPlan;
 
   String getAvailabilityText() {
     if (isAvailable) {
@@ -235,7 +266,7 @@ class UserSubscription {
   String getFormattedDate(String dateString) {
     try {
       final date = DateTime.parse(dateString);
-      return '${date.day}/${date.month}/${date.year}';
+      return '${date.month}/${date.day}/${date.year}';
     } catch (e) {
       return dateString;
     }
@@ -248,7 +279,7 @@ class UserSubscription {
     if (createdAt == null) return null;
     try {
       final date = DateTime.parse(createdAt!);
-      return '${date.day}/${date.month}/${date.year} ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
+      return '${date.month}/${date.day}/${date.year} ${date.hour}:${date.minute.toString().padLeft(2, '0')}';
     } catch (e) {
       return createdAt;
     }

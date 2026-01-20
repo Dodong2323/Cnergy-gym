@@ -60,6 +60,7 @@ if (isset($_POST['action'])) {
                         u.email,
                         msp.plan_name,
                         msp.price,
+                        msp.duration_days,
                         DATEDIFF(s.end_date, CURDATE()) as days_remaining
                     FROM subscription s
                     JOIN user u ON s.user_id = u.id

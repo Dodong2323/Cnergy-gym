@@ -2,8 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../User/services/auth_service.dart';
 import '../User/services/home_service.dart';
-
+import '../User/models/schedule_model.dart';
+import '../User/models/routine.models.dart';
+import '../User/start_workout_preview.dart';
+                                                                                                                                                                                                                                                                                                
 class HomePage extends StatefulWidget {
+  final VoidCallback? onNavigateToQR;
+  
+  const HomePage({Key? key, this.onNavigateToQR}) : super(key: key);
+  
   @override
   _HomePageState createState() => _HomePageState();
 }
@@ -18,6 +25,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   List<AnnouncementItem> announcements = [];
   List<MerchItem> merchItems = [];
   List<PromotionItem> promotions = [];
+  TodayWorkout? todayWorkout;
   
   // Loading state
   bool _isLoading = true;
@@ -41,12 +49,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Future<void> _loadData() async {
     try {
-      final data = await HomeService.getHomeData();
+      // Get user ID for personalized content
+      final userId = await HomeService.getCurrentUserId();
+      final data = await HomeService.getHomeData(userId: userId);
+      
       if (mounted) {
         setState(() {
           announcements = data['announcements'];
           merchItems = data['merchandise'];
           promotions = data['promotions'];
+          todayWorkout = data['today_workout'];
           _isLoading = false;
         });
         
@@ -149,16 +161,18 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildRuleItem("1. Always wipe down equipment after use", isSmallScreen),
-                        _buildRuleItem("2. Rerack weights after your workout", isSmallScreen),
-                        _buildRuleItem("3. Respect other members' space and time", isSmallScreen),
-                        _buildRuleItem("4. No dropping weights unnecessarily", isSmallScreen),
-                        _buildRuleItem("5. Wear appropriate workout attire", isSmallScreen),
-                        _buildRuleItem("6. Keep personal belongings in lockers", isSmallScreen),
-                        _buildRuleItem("7. No photography without permission", isSmallScreen),
-                        _buildRuleItem("8. Follow equipment time limits during peak hours", isSmallScreen),
-                        _buildRuleItem("9. Report any equipment issues immediately", isSmallScreen),
-                        _buildRuleItem("10. Be courteous and maintain gym etiquette", isSmallScreen),
+                        _buildRuleItem("1. Consult coach or trainer on how to use the gym properly.", isSmallScreen),
+                        _buildRuleItem("2. Use facilities and equipment at your own risk.", isSmallScreen),
+                        _buildRuleItem("3. Return weights to rack after use.", isSmallScreen),
+                        _buildRuleItem("4. Children under the age of 16 must have parents or guardians permission.", isSmallScreen),
+                        _buildRuleItem("5. Report any damages to the management immediately DO NOT USE.", isSmallScreen),
+                        _buildRuleItem("6. Stop exercising if you feel pain, discomfort, nausea, dizziness or shortness of breath.", isSmallScreen),
+                        _buildRuleItem("7. Wear proper gym clothing. NO SLIPPERS.", isSmallScreen),
+                        _buildRuleItem("8. NO LITTERING.", isSmallScreen),
+                        _buildRuleItem("9. NO SMOKING", isSmallScreen),
+                        _buildRuleItem("10. NO LOITERING", isSmallScreen),
+                        _buildRuleItem("11. Use provided SANITZER STATIONS.", isSmallScreen),
+                        _buildRuleItem("12. Please be COURTEOUS AND RESPECTFUL of other gym users.", isSmallScreen),
                       ],
                     ),
                   ),
@@ -310,6 +324,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             children: [
               _buildWelcomeSection(isSmallScreen, isThinScreen),
               SizedBox(height: isSmallScreen ? 16 : 24),
+              _buildTodayWorkoutSection(isSmallScreen, isThinScreen),
+              SizedBox(height: isSmallScreen ? 16 : 24),
               _buildQuickActionsSection(isSmallScreen, isThinScreen),
               SizedBox(height: isSmallScreen ? 16 : 24),
               _buildAnnouncementsSection(isSmallScreen, isThinScreen),
@@ -328,7 +344,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   Widget _buildWelcomeSection(bool isSmallScreen, bool isThinScreen) {
     String userName = AuthService.isLoggedIn() 
         ? AuthService.getUserFullName() ?? "Member"
-        : "Guest";
+        : "Day Pass User";
         
     return Container(
       padding: EdgeInsets.all(isSmallScreen ? 16 : 20),
@@ -398,6 +414,351 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildTodayWorkoutSection(bool isSmallScreen, bool isThinScreen) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Today\'s Workout',
+          style: GoogleFonts.poppins(
+            fontSize: isSmallScreen ? 18 : 20,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        SizedBox(height: isSmallScreen ? 12 : 16),
+        
+        // Show different content based on workout data availability
+        if (todayWorkout != null)
+          _buildWorkoutCard(isSmallScreen, isThinScreen)
+        else
+          _buildNoWorkoutCard(isSmallScreen, isThinScreen),
+      ],
+    );
+  }
+
+  Widget _buildWorkoutCard(bool isSmallScreen, bool isThinScreen) {
+    return Container(
+      padding: EdgeInsets.all(isSmallScreen ? 16 : 20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: todayWorkout!.isRestDay 
+            ? [Color(0xFF6B73FF), Color(0xFF9DD5EA)]
+            : [Color(0xFF96CEB4), Color(0xFF4ECDC4)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(isSmallScreen ? 16 : 20),
+        boxShadow: [
+          BoxShadow(
+            color: (todayWorkout!.isRestDay ? Color(0xFF6B73FF) : Color(0xFF96CEB4)).withOpacity(0.3),
+            blurRadius: isSmallScreen ? 15 : 20,
+            offset: Offset(0, isSmallScreen ? 8 : 10),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(isSmallScreen ? 12 : 16),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(isSmallScreen ? 12 : 16),
+            ),
+            child: Icon(
+              todayWorkout!.isRestDay ? Icons.bed_outlined : Icons.fitness_center,
+              color: Colors.white,
+              size: isSmallScreen ? 28 : 36,
+            ),
+          ),
+          SizedBox(width: isSmallScreen ? 12 : 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  todayWorkout!.isRestDay ? 'Rest Day' : (todayWorkout!.workoutName ?? 'Workout'),
+                  style: GoogleFonts.poppins(
+                    fontSize: isSmallScreen ? 18 : 22,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (!todayWorkout!.isRestDay) ...[
+                  SizedBox(height: 4),
+                  if (todayWorkout!.scheduledTime != null)
+                    Text(
+                      'Scheduled at ${_formatTime(todayWorkout!.scheduledTime!)}',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 12 : 14,
+                        color: Colors.white.withOpacity(0.9),
+                      ),
+                    ),
+                  if (todayWorkout!.workoutDuration != null)
+                    Text(
+                      '${todayWorkout!.workoutDuration} minutes',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 12 : 14,
+                        color: Colors.white.withOpacity(0.8),
+                      ),
+                    ),
+                ] else ...[
+                  SizedBox(height: 4),
+                  Text(
+                    'Take a well-deserved break',
+                    style: GoogleFonts.poppins(
+                      fontSize: isSmallScreen ? 12 : 14,
+                      color: Colors.white.withOpacity(0.9),
+                    ),
+                  ),
+                ],
+                if (todayWorkout!.programGoal != null) ...[
+                  SizedBox(height: 4),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      todayWorkout!.programGoal!,
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 10 : 12,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          // Display-only icon (no click functionality)
+          Container(
+            padding: EdgeInsets.all(isSmallScreen ? 8 : 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(isSmallScreen ? 8 : 12),
+            ),
+            child: Icon(
+              todayWorkout!.isRestDay ? Icons.spa : Icons.visibility,
+              color: Colors.white,
+              size: isSmallScreen ? 20 : 24,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoWorkoutCard(bool isSmallScreen, bool isThinScreen) {
+    return Container(
+      padding: EdgeInsets.all(isSmallScreen ? 16 : 20),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF2A2A2A), Color(0xFF1A1A1A)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(isSmallScreen ? 16 : 20),
+        border: Border.all(color: Colors.grey[700]!, width: 1),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(isSmallScreen ? 12 : 16),
+            decoration: BoxDecoration(
+              color: Colors.grey[700]!.withOpacity(0.3),
+              borderRadius: BorderRadius.circular(isSmallScreen ? 12 : 16),
+            ),
+            child: Icon(
+              Icons.schedule,
+              color: Colors.grey[400],
+              size: isSmallScreen ? 28 : 36,
+            ),
+          ),
+          SizedBox(width: isSmallScreen ? 12 : 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'No Workout Scheduled',
+                  style: GoogleFonts.poppins(
+                    fontSize: isSmallScreen ? 16 : 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey[300],
+                  ),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Create a program and schedule it for today',
+                  style: GoogleFonts.poppins(
+                    fontSize: isSmallScreen ? 12 : 14,
+                    color: Colors.grey[500],
+                  ),
+                ),
+                SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(
+                      'Go to ',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 11 : 12,
+                        color: Colors.grey[500],
+                      ),
+                    ),
+                    Text(
+                      'Routines',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 11 : 12,
+                        color: Color(0xFF4ECDC4),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      ' → ',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 11 : 12,
+                        color: Colors.grey[500],
+                      ),
+                    ),
+                    Text(
+                      'Schedule',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 11 : 12,
+                        color: Color(0xFF4ECDC4),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.all(isSmallScreen ? 8 : 12),
+            decoration: BoxDecoration(
+              color: Colors.grey[700]!.withOpacity(0.3),
+              borderRadius: BorderRadius.circular(isSmallScreen ? 8 : 12),
+            ),
+            child: Icon(
+              Icons.arrow_forward,
+              color: Colors.grey[400],
+              size: isSmallScreen ? 20 : 24,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTime(String timeString) {
+    try {
+      final parts = timeString.split(':');
+      final hour = int.parse(parts[0]);
+      final minute = int.parse(parts[1]);
+      final time = TimeOfDay(hour: hour, minute: minute);
+      return time.format(context);
+    } catch (e) {
+      return timeString;
+    }
+  }
+
+  // Start workout method removed as requested
+  /*Future<void> _startTodayWorkout() async {
+    print('🔍 Debug - todayWorkout: $todayWorkout');
+    print('🔍 Debug - workoutId: ${todayWorkout?.workoutId}');
+    print('🔍 Debug - workoutName: ${todayWorkout?.workoutName}');
+    print('🔍 Debug - isRestDay: ${todayWorkout?.isRestDay}');
+    
+    if (todayWorkout?.workoutId == null) {
+      String message = 'No workout scheduled for today. ';
+      if (todayWorkout == null) {
+        message += 'Please create and schedule a workout program first.';
+      } else if (todayWorkout!.isRestDay) {
+        message += 'Today is a rest day.';
+      } else {
+        message += 'Workout data is incomplete.';
+      }
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 4),
+          action: SnackBarAction(
+            label: 'Schedule Now',
+            textColor: Colors.white,
+            onPressed: () {
+              // Navigate to schedule page (assuming it's at index 2 in bottom navigation)
+              DefaultTabController.of(context)?.animateTo(2);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
+    try {
+      // Show loading indicator
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => Center(
+          child: CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF4ECDC4)),
+          ),
+        ),
+      );
+
+      // Create a RoutineModel from today's workout data
+      // Using hardcoded routine ID 70 since API returns wrong program_id
+      final routine = RoutineModel(
+        id: todayWorkout?.routineId?.toString() ?? todayWorkout?.workoutId?.toString() ?? "0",
+        name: todayWorkout!.workoutName ?? 'Workout',
+        exercises: 0, // Will be loaded by the preview page
+        duration: todayWorkout!.workoutDuration ?? '30',
+        difficulty: 'Beginner', // Default difficulty
+        createdBy: '', // User-created workout
+        exerciseList: '', // Will be loaded by the preview page
+        color: '0xFF4ECDC4', // Default color
+        lastPerformed: 'Never',
+        tags: ['scheduled', 'today'],
+        goal: todayWorkout!.programGoal ?? 'General Fitness',
+        completionRate: 0,
+        totalSessions: 0,
+        notes: 'Today\'s scheduled workout',
+        scheduledDays: [todayWorkout!.dayOfWeek],
+        version: 1.0,
+      );
+
+      // Close loading dialog
+      Navigator.pop(context);
+      
+      // Navigate to workout preview page
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => StartWorkoutPreviewPage(
+            routine: routine,
+          ),
+        ),
+      );
+      
+    } catch (e) {
+      Navigator.pop(context); // Close loading dialog
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error starting workout: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }*/
+
   Widget _buildQuickActionsSection(bool isSmallScreen, bool isThinScreen) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,17 +791,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 Icons.qr_code_scanner,
                 Color(0xFF45B7D1),
                 () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Navigate to QR tab to check in!'),
-                      backgroundColor: Color(0xFF45B7D1),
-                      behavior: SnackBarBehavior.floating,
-                      margin: EdgeInsets.all(16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  );
+                  // Navigate to QR tab within the same dashboard
+                  if (widget.onNavigateToQR != null) {
+                    widget.onNavigateToQR!();
+                  }
                 },
                 isSmallScreen,
                 isThinScreen,
@@ -697,13 +1051,43 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                   top: Radius.circular(isSmallScreen ? 12 : 16)
                 ),
               ),
-              child: Center(
-                child: Icon(
-                  _getIconData(item.icon),
-                  size: isSmallScreen ? 36 : 48,
-                  color: itemColor,
-                ),
-              ),
+              child: item.imageUrl != null && item.imageUrl!.isNotEmpty
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(isSmallScreen ? 12 : 16)
+                      ),
+                      child: Image.network(
+                        item.imageUrl!,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        errorBuilder: (context, error, stackTrace) {
+                          return Center(
+                            child: Icon(
+                              _getIconData(item.icon),
+                              size: isSmallScreen ? 36 : 48,
+                              color: itemColor,
+                            ),
+                          );
+                        },
+                        loadingBuilder: (context, child, loadingProgress) {
+                          if (loadingProgress == null) return child;
+                          return Center(
+                            child: CircularProgressIndicator(
+                              valueColor: AlwaysStoppedAnimation<Color>(itemColor),
+                              strokeWidth: 2,
+                            ),
+                          );
+                        },
+                      ),
+                    )
+                  : Center(
+                      child: Icon(
+                        _getIconData(item.icon),
+                        size: isSmallScreen ? 36 : 48,
+                        color: itemColor,
+                      ),
+                    ),
             ),
           ),
           Expanded(

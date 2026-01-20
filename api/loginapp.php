@@ -240,17 +240,35 @@ if ($method === 'GET' && $action === 'get_genders') {
     } else {
         // Handle user registration
         error_log("=== REGISTRATION REQUEST DETECTED ===");
+        error_log("Full request body: " . file_get_contents("php://input"));
+        error_log("POST data: " . json_encode($_POST));
+        error_log("Input data: " . json_encode($input));
         
         // Validate required fields for registration
-        $requiredFields = ['email', 'password', 'fname', 'lname', 'bday', 'gender_id'];
+        $requiredFields = ['email', 'password', 'fname', 'lname', 'bday', 'gender_id', 'email_verified'];
         foreach ($requiredFields as $field) {
-            if (!isset($input[$field]) || empty(trim($input[$field]))) {
+            if (!isset($input[$field]) || ($field !== 'email_verified' && empty(trim($input[$field])))) {
                 error_log("Missing required field: $field");
                 http_response_code(400);
                 echo json_encode(['success' => false, 'error' => ucfirst($field) . ' is required']);
                 exit();
             }
         }
+        
+        // Check if email is verified
+        error_log("=== REGISTRATION EMAIL VERIFICATION CHECK ===");
+        error_log("Email: " . $input['email']);
+        error_log("email_verified value: " . json_encode($input['email_verified'] ?? 'NOT_SET'));
+        error_log("email_verified type: " . gettype($input['email_verified'] ?? null));
+        
+        if (!isset($input['email_verified']) || $input['email_verified'] !== true) {
+            error_log("Email not verified for: " . $input['email']);
+            http_response_code(400);
+            echo json_encode(['success' => false, 'error' => 'Please verify your email address before creating account']);
+            exit();
+        }
+        
+        error_log("Email verification check passed for: " . $input['email']);
         
         // Continue with existing registration logic...
         try {
@@ -276,10 +294,10 @@ if ($method === 'GET' && $action === 'get_genders') {
             // Hash password
             $hashedPassword = password_hash($input['password'], PASSWORD_DEFAULT);
             
-            // FIXED: Insert into 'user' table with correct column names
+            // FIXED: Insert into 'user' table with correct column names (email already verified)
             $stmt = $pdo->prepare("
                 INSERT INTO user (email, password, fname, mname, lname, bday, gender_id, user_type_id, account_status, created_at) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, 4, 'pending', NOW())
+                VALUES (?, ?, ?, ?, ?, ?, ?, 4, 'active', NOW())
             ");
             
             $stmt->execute([
@@ -400,6 +418,22 @@ function getTableList($pdo) {
     }
 }
 ?>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -99,7 +99,7 @@ class ManageSubscriptionsPage extends StatelessWidget {
                   SubscriptionCard(
                     title: 'Premium Plan',
                     description: 'Access all features with no restrictions.',
-                    price: '\$9.99 / month',
+                    price: '₱9.99 / month',
                     features: [
                       'Unlimited workouts',
                       'Custom workout plans',
@@ -114,7 +114,7 @@ class ManageSubscriptionsPage extends StatelessWidget {
                   SubscriptionCard(
                     title: 'Basic Plan',
                     description: 'Essential features for casual users.',
-                    price: '\$4.99 / month',
+                    price: '₱4.99 / month',
                     features: [
                       'Limited workouts',
                       'Basic tracking',
@@ -127,7 +127,7 @@ class ManageSubscriptionsPage extends StatelessWidget {
                   SubscriptionCard(
                     title: 'Annual Plan',
                     description: 'Save 20% with yearly billing.',
-                    price: '\$95.88 / year',
+                    price: '₱95.88 / year',
                     features: [
                       'All Premium features',
                       '20% discount',

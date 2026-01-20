@@ -7,6 +7,7 @@ import 'User/profile_page.dart';
 import 'User/messages_page.dart';
 import 'User/routine_page.dart';
 import 'User/home_page.dart';
+import 'User/schedule_page.dart';
 import './User/services/auth_service.dart';
 import './User/services/notification_service.dart';
 import './User/models/notification_model.dart';
@@ -30,9 +31,14 @@ class _UserDashboardState extends State<UserDashboard> with TickerProviderStateM
   int _currentPage = 1;
   bool _hasMoreNotifications = true;
   
-  final List<Widget> _pages = [
-     HomePage(),
+  List<Widget> get _pages => [
+     HomePage(onNavigateToQR: () {
+       setState(() {
+         _selectedIndex = 4; // QR tab index (updated because we added Schedule)
+       });
+     }),
      RoutinePage(),
+     SchedulePage(),
      ComprehensiveDashboard(),
      QRPage(),
      ProfilePage(),
@@ -50,6 +56,12 @@ class _UserDashboardState extends State<UserDashboard> with TickerProviderStateM
       activeIcon: Icons.fitness_center,
       label: 'Programs',
       color: const Color(0xFFFF6B35),
+    ),
+    NavigationItem(
+      icon: Icons.calendar_today_outlined,
+      activeIcon: Icons.calendar_today,
+      label: 'Schedule',
+      color: const Color(0xFF9B59B6),
     ),
     NavigationItem(
       icon: Icons.analytics_outlined,
@@ -888,7 +900,7 @@ class _UserDashboardState extends State<UserDashboard> with TickerProviderStateM
                     ),
                   ),
                   title: Text(
-                    'My Requests',
+                    'My Subscription',
                     style: GoogleFonts.poppins(
                       color: Colors.white,
                       fontWeight: FontWeight.w600,
@@ -896,7 +908,7 @@ class _UserDashboardState extends State<UserDashboard> with TickerProviderStateM
                     ),
                   ),
                   subtitle: Text(
-                    'View your subscription request history',
+                    'View your subscription history',
                     style: GoogleFonts.poppins(
                       color: Colors.grey[400],
                       fontSize: isSmallScreen ? 11 : 12,

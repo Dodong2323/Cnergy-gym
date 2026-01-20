@@ -43,7 +43,17 @@ function validateUserId($userId) {
 }
 
 function validateRoutineId($routineId) {
-    if (!$routineId || !is_numeric($routineId) || $routineId <= 0) {
+    if (!$routineId) {
+        respond(["error" => "Invalid or missing routine ID"]);
+    }
+    
+    // Check if it's an admin template program (starts with 'template_')
+    if (strpos($routineId, 'template_') === 0) {
+        return $routineId; // Return as string for template programs
+    }
+    
+    // For regular routines, validate as numeric
+    if (!is_numeric($routineId) || $routineId <= 0) {
         respond(["error" => "Invalid or missing routine ID"]);
     }
     return intval($routineId);
@@ -79,20 +89,80 @@ switch ($action) {
             
             error_log("Fetching workout preview for routine ID: $routineId, user ID: $userId");
             
-            // First, verify the routine belongs to the user - Fixed table names to lowercase
-            $routineStmt = $pdo->prepare("
-                SELECT 
-                    m.id,
-                    mpw.workout_details
-                FROM member_programhdr m
-                LEFT JOIN member_program_workout mpw ON m.id = mpw.member_program_hdr_id
-                WHERE m.id = :routine_id AND m.user_id = :user_id
-                LIMIT 1
-            ");
-            $routineStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
-            $routineStmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
-            $routineStmt->execute();
-            $routine = $routineStmt->fetch(PDO::FETCH_ASSOC);
+            $routine = null;
+            $workoutDetails = null;
+            $routineName = null;
+            
+            // Check if this is an admin template program
+            if (strpos($routineId, 'template_') === 0) {
+                $templateId = str_replace('template_', '', $routineId);
+                error_log("Fetching admin template program with ID: $templateId");
+                
+                // Debug: Check what templates exist in programhdr
+                $debugStmt = $pdo->prepare("SELECT id, name, type, created_by FROM programhdr WHERE type = 'template'");
+                $debugStmt->execute();
+                $allTemplates = $debugStmt->fetchAll(PDO::FETCH_ASSOC);
+                error_log("All templates in programhdr: " . json_encode($allTemplates));
+                
+                // Get admin template program from programs table (matching routines.php logic)
+                $templateStmt = $pdo->prepare("
+                    SELECT 
+                        p.id,
+                        p.name,
+                        p.description,
+                        ph.difficulty,
+                        ph.goal,
+                        ph.notes,
+                        ph.duration,
+                        p.name as program_name
+                    FROM programs p
+                    LEFT JOIN programhdr ph ON p.id = ph.program_id AND ph.type = 'template'
+                    WHERE p.id = :template_id
+                ");
+                $templateStmt->bindParam(':template_id', $templateId, PDO::PARAM_INT);
+                $templateStmt->execute();
+                $template = $templateStmt->fetch(PDO::FETCH_ASSOC);
+                
+                error_log("Template lookup result: " . json_encode($template));
+                
+                if ($template) {
+                    // Create routine data for template
+                    $routine = [
+                        'id' => $routineId,
+                        'user_id' => $userId
+                    ];
+                    $routineName = $template['name'] ?: $template['program_name'];
+                    $workoutDetails = json_encode([
+                        'name' => $routineName,
+                        'description' => $template['description'],
+                        'difficulty' => $template['difficulty'],
+                        'goal' => $template['goal'],
+                        'duration' => $template['duration'] . ' days',
+                        'created_at' => date('Y-m-d H:i:s')
+                    ]);
+                }
+            } else {
+                // For regular routines, verify the routine belongs to the user
+                $routineStmt = $pdo->prepare("
+                    SELECT 
+                        m.id,
+                        mpw.workout_details
+                    FROM member_programhdr m
+                    LEFT JOIN member_program_workout mpw ON m.id = mpw.member_program_hdr_id
+                    WHERE m.id = :routine_id AND m.user_id = :user_id
+                    LIMIT 1
+                ");
+                $routineStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
+                $routineStmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
+                $routineStmt->execute();
+                $routine = $routineStmt->fetch(PDO::FETCH_ASSOC);
+                
+                if ($routine) {
+                    $workoutDetails = $routine['workout_details'];
+                    $workoutDetailsArray = json_decode($workoutDetails ?? '{}', true);
+                    $routineName = $workoutDetailsArray['name'] ?? "Routine #$routineId";
+                }
+            }
             
             if (!$routine) {
                 respond([
@@ -101,37 +171,89 @@ switch ($action) {
                 ]);
             }
             
-            // Get routine name from workout details
-            $workoutDetails = json_decode($routine['workout_details'] ?? '{}', true);
-            $routineName = $workoutDetails['name'] ?? "Routine #$routineId";
+            // Fetch exercises for this routine
+            $exercises = [];
             
-            // Fetch exercises for this routine - prevent duplicates by grouping - Fixed table names to lowercase
-            $exerciseStmt = $pdo->prepare("
-                SELECT 
-                    e.id as exercise_id,
-                    e.name,
-                    e.description,
-                    e.image_url,
-                    e.video_url,
-                    mwe.id as member_workout_exercise_id,
-                    mwe.sets,
-                    mwe.reps,
-                    mwe.weight,
-                    GROUP_CONCAT(DISTINCT tm.name SEPARATOR ', ') as target_muscle,
-                    60 as rest_time
-                FROM member_workout_exercise mwe
-                JOIN exercise e ON mwe.exercise_id = e.id
-                JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
-                LEFT JOIN exercise_target_muscle etm ON e.id = etm.exercise_id
-                LEFT JOIN target_muscle tm ON etm.muscle_id = tm.id
-                WHERE mpw.member_program_hdr_id = :routine_id
-                GROUP BY e.id, e.name, e.description, e.image_url, e.video_url, 
-                         mwe.id, mwe.sets, mwe.reps, mwe.weight
-                ORDER BY mwe.id ASC
-            ");
-            $exerciseStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
-            $exerciseStmt->execute();
-            $exercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+            if (strpos($routineId, 'template_') === 0) {
+                // For admin template programs, fetch actual workout data from program_workout tables
+                error_log("Fetching actual workout data for admin template program");
+                
+                $exerciseStmt = $pdo->prepare("
+                    SELECT 
+                        e.id as exercise_id,
+                        e.name,
+                        e.description,
+                        e.image_url,
+                        e.video_url,
+                        pwe.id as program_workout_exercise_id,
+                        pwe.sets,
+                        pwe.reps,
+                        pwe.weight,
+                        GROUP_CONCAT(DISTINCT tm.name SEPARATOR ', ') as target_muscle,
+                        60 as rest_time
+                    FROM program_workout_exercise pwe
+                    JOIN exercise e ON pwe.exercise_id = e.id
+                    JOIN program_workout pw ON pwe.program_workout_id = pw.id
+                    JOIN programhdr ph ON pw.program_hdr_id = ph.id
+                    LEFT JOIN exercise_target_muscle etm ON e.id = etm.exercise_id
+                    LEFT JOIN target_muscle tm ON etm.muscle_id = tm.id
+                    WHERE ph.program_id = :template_id AND ph.type = 'template'
+                    GROUP BY e.id, e.name, e.description, e.image_url, e.video_url, 
+                             pwe.id, pwe.sets, pwe.reps, pwe.weight
+                    ORDER BY pwe.id ASC
+                ");
+                $exerciseStmt->bindParam(':template_id', $templateId, PDO::PARAM_INT);
+                $exerciseStmt->execute();
+                $exercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+                
+                // If no exercises found, provide default data
+                if (empty($exercises)) {
+                    error_log("No exercises found for template, providing default data");
+                    $exercises = [
+                        [
+                            'exercise_id' => 1,
+                            'name' => 'Chest Exercise',
+                            'description' => 'Basic chest exercise for the ' . $routineName . ' program',
+                            'image_url' => '',
+                            'video_url' => '',
+                            'program_workout_exercise_id' => 0,
+                            'sets' => 3,
+                            'reps' => 10,
+                            'weight' => 0.0,
+                            'target_muscle' => 'Chest',
+                            'rest_time' => 60
+                        ]
+                    ];
+                }
+            } else {
+                // For regular routines, fetch from database
+                $exerciseStmt = $pdo->prepare("
+                    SELECT 
+                        e.id as exercise_id,
+                        e.name,
+                        e.description,
+                        e.image_url,
+                        e.video_url,
+                        mwe.id as member_workout_exercise_id,
+                        mwe.sets,
+                        mwe.reps,
+                        mwe.weight,
+                        GROUP_CONCAT(DISTINCT tm.name SEPARATOR ', ') as target_muscle,
+                        60 as rest_time
+                    FROM member_workout_exercise mwe
+                    JOIN exercise e ON mwe.exercise_id = e.id
+                    JOIN member_program_workout mpw ON mwe.member_program_workout_id = mpw.id
+                    LEFT JOIN exercise_target_muscle etm ON e.id = etm.exercise_id
+                    LEFT JOIN target_muscle tm ON etm.muscle_id = tm.id
+                    WHERE mpw.member_program_hdr_id = :routine_id
+                    GROUP BY e.id, e.name, e.description, e.image_url, e.video_url, 
+                             mwe.id, mwe.sets, mwe.reps, mwe.weight
+                    ORDER BY mwe.id ASC
+                ");
+                $exerciseStmt->bindParam(':routine_id', $routineId, PDO::PARAM_INT);
+                $exerciseStmt->execute();
+                $exercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
             
             error_log("Found " . count($exercises) . " exercises for routine $routineId");
 
@@ -164,16 +286,51 @@ switch ($action) {
             ];
             
             // Format exercises for response
-            $formattedExercises = array_map(function($exercise) {
+            $formattedExercises = array_map(function($exercise) use ($workoutDetails) {
+                $exerciseId = $exercise['exercise_id'];
+                $targetSets = [];
+                
+                // Check if we have individual set configurations stored in workout_details
+                if (isset($workoutDetails['exercise_set_configs'][$exerciseId])) {
+                    // Use the stored individual set configurations
+                    $setConfigs = $workoutDetails['exercise_set_configs'][$exerciseId];
+                    foreach ($setConfigs as $setConfig) {
+                        $targetSets[] = [
+                            'reps' => (int)$setConfig['reps'],
+                            'weight' => (float)$setConfig['weight'],
+                            'timestamp' => $setConfig['timestamp'] ?? date('c'),
+                            'isCompleted' => false,
+                        ];
+                    }
+                    error_log("Using individual set configurations for exercise ID $exerciseId: " . json_encode($setConfigs));
+                } else {
+                    // Fallback to creating sets with default values
+                    $setCount = (int)$exercise['sets'];
+                    for ($i = 0; $i < $setCount; $i++) {
+                        $targetSets[] = [
+                            'reps' => (int)$exercise['reps'],
+                            'weight' => (float)$exercise['weight'],
+                            'timestamp' => date('c'),
+                            'isCompleted' => false,
+                        ];
+                    }
+                    error_log("Using default set configuration for exercise ID $exerciseId");
+                }
+                
                 return [
+                    'id' => (int)$exercise['exercise_id'],
                     'exercise_id' => (int)$exercise['exercise_id'],
-                    'member_workout_exercise_id' => (int)$exercise['member_workout_exercise_id'],
+                    'member_workout_exercise_id' => (int)($exercise['member_workout_exercise_id'] ?? $exercise['program_workout_exercise_id'] ?? 0),
                     'name' => $exercise['name'],
                     'target_muscle' => $exercise['target_muscle'] ?? 'General',
                     'description' => $exercise['description'] ?? '',
                     'image_url' => $exercise['image_url'] ?? '',
+                    'video_url' => $exercise['video_url'] ?? '',
+                    'target_sets' => $targetSets, // Array of individual set configurations
                     'sets' => (int)$exercise['sets'],
+                    'target_reps' => $exercise['reps'],
                     'reps' => $exercise['reps'],
+                    'target_weight' => (float)$exercise['weight'],
                     'weight' => (float)$exercise['weight'],
                     'rest_time' => (int)$exercise['rest_time'],
                     'category' => 'Strength', // Default since not in your schema
@@ -187,7 +344,7 @@ switch ($action) {
             respond([
                 "success" => true,
                 "data" => [
-                    "routine_id" => (int)$routineId,
+                    "routine_id" => is_numeric($routineId) ? (int)$routineId : $routineId,
                     "routine_name" => $routineName,
                     "exercises" => $formattedExercises,
                     "stats" => $stats
@@ -657,13 +814,188 @@ switch ($action) {
         }
         break;
         
+    case 'copyTemplateToUser':
+        try {
+            $templateId = validateRoutineId($_GET['template_id'] ?? null);
+            $userId = validateUserId($_GET['user_id'] ?? null);
+            
+            error_log("Copying template program $templateId to user $userId");
+            
+            // Check if this is a template ID
+            if (strpos($templateId, 'template_') === 0) {
+                $actualTemplateId = str_replace('template_', '', $templateId);
+            } else {
+                $actualTemplateId = $templateId;
+            }
+            
+            // Get template program details from programs table (matching routines.php logic)
+            $templateStmt = $pdo->prepare("
+                SELECT 
+                    p.id,
+                    p.name,
+                    p.description,
+                    ph.difficulty,
+                    ph.goal,
+                    ph.notes,
+                    ph.duration,
+                    ph.color,
+                    ph.tags,
+                    p.name as program_name
+                FROM programs p
+                LEFT JOIN programhdr ph ON p.id = ph.program_id AND ph.type = 'template'
+                WHERE p.id = :template_id
+            ");
+            $templateStmt->bindParam(':template_id', $actualTemplateId, PDO::PARAM_INT);
+            $templateStmt->execute();
+            $template = $templateStmt->fetch(PDO::FETCH_ASSOC);
+            
+            if (!$template) {
+                respond([
+                    "success" => false,
+                    "error" => "Template program not found"
+                ]);
+            }
+            
+            // Get the programhdr_id that corresponds to this programs.id
+            $programHdrStmt = $pdo->prepare("
+                SELECT id FROM programhdr 
+                WHERE program_id = :template_id AND type = 'template'
+            ");
+            $programHdrStmt->bindParam(':template_id', $actualTemplateId, PDO::PARAM_INT);
+            $programHdrStmt->execute();
+            $programHdr = $programHdrStmt->fetch(PDO::FETCH_ASSOC);
+            
+            if (!$programHdr) {
+                respond([
+                    "success" => false,
+                    "error" => "Template program structure not found"
+                ]);
+            }
+            
+            $programHdrId = $programHdr['id'];
+            
+            // Check if user already has a copy of this template
+            $existingStmt = $pdo->prepare("
+                SELECT id FROM member_programhdr 
+                WHERE user_id = :user_id AND program_hdr_id = :program_hdr_id
+            ");
+            $existingStmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
+            $existingStmt->bindParam(':program_hdr_id', $programHdrId, PDO::PARAM_INT);
+            $existingStmt->execute();
+            $existing = $existingStmt->fetch(PDO::FETCH_ASSOC);
+            
+            if ($existing) {
+                respond([
+                    "success" => true,
+                    "message" => "Template already copied to user",
+                    "routine_id" => (int)$existing['id']
+                ]);
+            }
+            
+            // Start transaction
+            $pdo->beginTransaction();
+            
+            try {
+                // Create new member_programhdr entry
+                $insertStmt = $pdo->prepare("
+                    INSERT INTO member_programhdr 
+                    (user_id, program_hdr_id, created_by, color, tags, goal, notes, completion_rate, scheduled_days, difficulty, total_sessions)
+                    VALUES (:user_id, :program_hdr_id, :created_by, :color, :tags, :goal, :notes, :completion_rate, :scheduled_days, :difficulty, :total_sessions)
+                ");
+                $insertStmt->bindParam(':user_id', $userId, PDO::PARAM_INT);
+                $insertStmt->bindParam(':program_hdr_id', $actualTemplateId, PDO::PARAM_INT);
+                $insertStmt->bindParam(':created_by', 1, PDO::PARAM_INT); // Admin
+                $insertStmt->bindParam(':color', $template['color'] ?: '0xFF4ECDC4');
+                $insertStmt->bindParam(':tags', $template['tags'] ?: '[]');
+                $insertStmt->bindParam(':goal', $template['goal'] ?: $template['name']);
+                $insertStmt->bindParam(':notes', $template['notes'] ?: '');
+                $insertStmt->bindParam(':completion_rate', 0, PDO::PARAM_INT);
+                $insertStmt->bindParam(':scheduled_days', '[]');
+                $insertStmt->bindParam(':difficulty', $template['difficulty'] ?: 'Beginner');
+                $insertStmt->bindParam(':total_sessions', 0, PDO::PARAM_INT);
+                $insertStmt->execute();
+                
+                $newRoutineId = $pdo->lastInsertId();
+                error_log("Created member_programhdr with ID: $newRoutineId");
+                
+                // Create member_program_workout entry
+                $workoutStmt = $pdo->prepare("
+                    INSERT INTO member_program_workout (member_program_hdr_id, workout_details)
+                    VALUES (:member_program_hdr_id, :workout_details)
+                ");
+                $workoutDetails = json_encode([
+                    'name' => $template['name'] ?: $template['program_name'],
+                    'description' => $template['description'],
+                    'difficulty' => $template['difficulty'],
+                    'goal' => $template['goal'],
+                    'duration' => $template['duration'] . ' days',
+                    'created_at' => date('Y-m-d H:i:s'),
+                    'is_template' => false,
+                    'template_id' => $actualTemplateId
+                ]);
+                $workoutStmt->bindParam(':member_program_hdr_id', $newRoutineId, PDO::PARAM_INT);
+                $workoutStmt->bindParam(':workout_details', $workoutDetails);
+                $workoutStmt->execute();
+                
+                $newWorkoutId = $pdo->lastInsertId();
+                error_log("Created member_program_workout with ID: $newWorkoutId");
+                
+                // Copy exercises from template
+                $exerciseStmt = $pdo->prepare("
+                    SELECT pwe.exercise_id, pwe.sets, pwe.reps, pwe.weight
+                    FROM program_workout_exercise pwe
+                    JOIN program_workout pw ON pwe.program_workout_id = pw.id
+                    WHERE pw.program_hdr_id = :template_id
+                ");
+                $exerciseStmt->bindParam(':template_id', $actualTemplateId, PDO::PARAM_INT);
+                $exerciseStmt->execute();
+                $templateExercises = $exerciseStmt->fetchAll(PDO::FETCH_ASSOC);
+                
+                if (!empty($templateExercises)) {
+                    $memberExerciseStmt = $pdo->prepare("
+                        INSERT INTO member_workout_exercise 
+                        (member_program_workout_id, exercise_id, sets, reps, weight)
+                        VALUES (:member_program_workout_id, :exercise_id, :sets, :reps, :weight)
+                    ");
+                    
+                    foreach ($templateExercises as $exercise) {
+                        $memberExerciseStmt->bindParam(':member_program_workout_id', $newWorkoutId, PDO::PARAM_INT);
+                        $memberExerciseStmt->bindParam(':exercise_id', $exercise['exercise_id'], PDO::PARAM_INT);
+                        $memberExerciseStmt->bindParam(':sets', $exercise['sets'], PDO::PARAM_INT);
+                        $memberExerciseStmt->bindParam(':reps', $exercise['reps'], PDO::PARAM_INT);
+                        $memberExerciseStmt->bindParam(':weight', $exercise['weight'], PDO::PARAM_STR);
+                        $memberExerciseStmt->execute();
+                    }
+                    
+                    error_log("Copied " . count($templateExercises) . " exercises to user program");
+                }
+                
+                // Commit transaction
+                $pdo->commit();
+                
+                respond([
+                    "success" => true,
+                    "message" => "Template program copied successfully",
+                    "routine_id" => (int)$newRoutineId
+                ]);
+                
+            } catch (Exception $e) {
+                // Rollback transaction on error
+                $pdo->rollback();
+                error_log("Transaction rolled back due to error: " . $e->getMessage());
+                throw $e;
+            }
+            
+        } catch (PDOException $e) {
+            error_log("Database error in copyTemplateToUser: " . $e->getMessage());
+            respond([
+                "success" => false,
+                "error" => "Database error: " . $e->getMessage()
+            ]);
+        }
+        break;
+        
     default:
         respond(["error" => "Invalid action: " . $action]);
 }
 ?>
-
-
-
-
-
-

@@ -9,6 +9,8 @@ class CoachService {
   /// Fetch all available coaches
   static Future<List<CoachModel>> fetchCoaches() async {
     try {
+      print('🔄 Fetching coaches from API...');
+      
       final response = await http.get(
         Uri.parse('$baseUrl?action=coaches'),
         headers: {
@@ -16,19 +18,43 @@ class CoachService {
         },
       );
 
+      print('📡 Coach API response status: ${response.statusCode}');
+      print('📄 Coach API response body: ${response.body}');
+
       if (response.statusCode == 200) {
-        final Map<String, dynamic> data = json.decode(response.body);
-        if (data['success'] == true) {
-          final List<dynamic> coachesJson = data['coaches'] ?? [];
-          return coachesJson.map((json) => CoachModel.fromJson(json)).toList();
-        } else {
-          throw Exception('API Error: ${data['message'] ?? 'Unknown error'}');
+        try {
+          final Map<String, dynamic> data = json.decode(response.body);
+          if (data['success'] == true) {
+            final List<dynamic> coachesJson = data['coaches'] ?? [];
+            print('✅ Successfully fetched ${coachesJson.length} coaches');
+            
+            // Safely parse each coach
+            List<CoachModel> coaches = [];
+            for (var coachJson in coachesJson) {
+              try {
+                coaches.add(CoachModel.fromJson(coachJson));
+              } catch (e) {
+                print('⚠️ Error parsing coach data: $e');
+                print('⚠️ Problematic coach data: $coachJson');
+                // Continue with other coaches instead of failing completely
+              }
+            }
+            
+            return coaches;
+          } else {
+            print('❌ API returned error: ${data['message'] ?? 'Unknown error'}');
+            throw Exception('API Error: ${data['message'] ?? 'Unknown error'}');
+          }
+        } catch (e) {
+          print('❌ Error parsing JSON response: $e');
+          throw Exception('Invalid response format from server');
         }
       } else {
+        print('❌ HTTP error: ${response.statusCode}');
         throw Exception('Failed to load coaches: ${response.statusCode}');
       }
     } catch (e) {
-      print('Error fetching coaches: $e');
+      print('❌ Error fetching coaches: $e');
       rethrow; // Re-throw instead of returning mock data
     }
   }

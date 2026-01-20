@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'email_verification_screen.dart';
 
 class SignUpPage extends StatefulWidget {
   const SignUpPage({Key? key}) : super(key: key);
@@ -162,23 +163,96 @@ class _SignUpPageState extends State<SignUpPage> with SingleTickerProviderStateM
       return;
     }
 
+    // Validate password strength
+    String password = _passwordController.text.trim();
+    
+    // Check password length
+    if (password.length < 6) {
+      Get.snackbar(
+        'Error',
+        'Password must be at least 6 characters',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    
+    // Check for capital letter
+    if (!password.contains(RegExp(r'[A-Z]'))) {
+      Get.snackbar(
+        'Error',
+        'Password must contain at least one capital letter',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    
+    // Check for number
+    if (!password.contains(RegExp(r'[0-9]'))) {
+      Get.snackbar(
+        'Error',
+        'Password must contain at least one number',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+    
+    // Check for symbol
+    if (!password.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'))) {
+      Get.snackbar(
+        'Error',
+        'Password must contain at least one symbol (!@#\$%^&*(),.?":{}|<>)',
+        snackPosition: SnackPosition.BOTTOM,
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return;
+    }
+
+    // Navigate to email verification screen
+    final userName = '${_fnameController.text.trim()} ${_lnameController.text.trim()}';
+    
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EmailVerificationScreen(
+          email: _emailController.text.trim(),
+          userName: userName,
+          onVerificationSuccess: () => _proceedWithRegistration(),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _proceedWithRegistration() async {
     setState(() {
       _isLoading = true;
     });
 
     try {
+      final requestBody = {
+        'email': _emailController.text.trim(),
+        'password': _passwordController.text.trim(),
+        'fname': _fnameController.text.trim(),
+        'mname': _mnameController.text.trim(),
+        'lname': _lnameController.text.trim(),
+        'bday': _bdayController.text,
+        'gender_id': _selectedGenderId,
+        'email_verified': true, // Email is verified
+      };
+      
+      print('🔄 Proceeding with registration after email verification');
+      print('📤 Request body: ${json.encode(requestBody)}');
+      
       final response = await http.post(
         Uri.parse('https://api.cnergy.site/loginapp.php'),
         headers: {'Content-Type': 'application/json'},
-        body: json.encode({
-          'email': _emailController.text.trim(),
-          'password': _passwordController.text,
-          'fname': _fnameController.text.trim(),
-          'mname': _mnameController.text.trim(),
-          'lname': _lnameController.text.trim(),
-          'bday': _bdayController.text,
-          'gender_id': _selectedGenderId,
-        }),
+        body: json.encode(requestBody),
       );
 
       print('Response status: ${response.statusCode}');
@@ -215,143 +289,260 @@ class _SignUpPageState extends State<SignUpPage> with SingleTickerProviderStateM
   }
 
   void _showSuccessDialog(Map<String, dynamic> data) {
+    final screenHeight = MediaQuery.of(context).size.height;
+    final isSmallScreen = screenHeight < 700;
+    
     showDialog(
       context: context,
       barrierDismissible: false,
+      barrierColor: Colors.black.withOpacity(0.7),
       builder: (BuildContext context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: Row(
-            children: [
-              Icon(
-                Icons.check_circle_outline,
-                color: Colors.green,
-                size: 28,
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            constraints: BoxConstraints(
+              maxWidth: 400,
+              maxHeight: screenHeight * 0.8,
+            ),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1A1A),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: const Color(0xFF4ECDC4).withOpacity(0.3),
+                width: 1,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Account Created!',
-                  style: GoogleFonts.poppins(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.green,
-                    fontSize: 18,
-                  ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF4ECDC4).withOpacity(0.2),
+                  blurRadius: 20,
+                  spreadRadius: 2,
                 ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Congratulations! Your CNERGY GYM account has been created successfully.',
-                style: GoogleFonts.poppins(
-                  fontSize: 14,
-                  color: Colors.black87,
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.3),
+                  blurRadius: 10,
+                  offset: const Offset(0, 5),
                 ),
-              ),
-              const SizedBox(height: 16),
-              
-              // Email status
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: data['email_sent'] == true ? Colors.green.shade50 : Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: data['email_sent'] == true ? Colors.green.shade200 : Colors.orange.shade200,
-                  ),
-                ),
-                child: Row(
+              ],
+            ),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: EdgeInsets.all(isSmallScreen ? 20 : 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      data['email_sent'] == true ? Icons.email : Icons.email_outlined,
-                      color: data['email_sent'] == true ? Colors.green : Colors.orange,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        data['email_sent'] == true 
-                          ? 'Welcome email sent to ${_emailController.text}'
-                          : 'Account created, but email could not be sent',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          color: data['email_sent'] == true ? Colors.green.shade700 : Colors.orange.shade700,
+                    // Success Icon with Gradient Background
+                    Container(
+                      padding: EdgeInsets.all(isSmallScreen ? 16 : 20),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF4CAF50), Color(0xFF45A049)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
                         ),
+                        borderRadius: BorderRadius.circular(isSmallScreen ? 16 : 20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF4CAF50).withOpacity(0.3),
+                            blurRadius: 12,
+                            spreadRadius: 2,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.check_circle_outline,
+                        color: Colors.white,
+                        size: isSmallScreen ? 40 : 48,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              
-              const SizedBox(height: 16),
-              
-              // Next steps
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.blue.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.blue.shade200),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.info_outline,
-                          color: Colors.blue.shade700,
-                          size: 20,
+                    
+                    SizedBox(height: isSmallScreen ? 20 : 24),
+                    
+                    // Title
+                    Text(
+                      'Welcome to CNERGY GYM!',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 22 : 26,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    
+                    SizedBox(height: isSmallScreen ? 8 : 12),
+                    
+                    // Subtitle
+                    Text(
+                      'Your account has been created successfully',
+                      style: GoogleFonts.poppins(
+                        fontSize: isSmallScreen ? 14 : 16,
+                        color: Colors.grey[400],
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    
+                    SizedBox(height: isSmallScreen ? 24 : 32),
+                    
+                    // Email Status Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: data['email_sent'] == true 
+                            ? const Color(0xFF4CAF50).withOpacity(0.1)
+                            : const Color(0xFFFF9800).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: data['email_sent'] == true 
+                              ? const Color(0xFF4CAF50).withOpacity(0.3)
+                              : const Color(0xFFFF9800).withOpacity(0.3),
+                          width: 1,
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Next Steps:',
-                          style: GoogleFonts.poppins(
-                            fontWeight: FontWeight.w600,
-                            color: Colors.blue.shade700,
-                            fontSize: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: data['email_sent'] == true 
+                                  ? const Color(0xFF4CAF50)
+                                  : const Color(0xFFFF9800),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Icon(
+                              data['email_sent'] == true ? Icons.email : Icons.email_outlined,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  data['email_sent'] == true 
+                                      ? 'Welcome Email Sent'
+                                      : 'Email Delivery Issue',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  data['email_sent'] == true 
+                                      ? 'Check ${_emailController.text} for instructions'
+                                      : 'Account created, but email could not be sent',
+                                  style: GoogleFonts.poppins(
+                                    fontSize: 12,
+                                    color: Colors.grey[400],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    
+                    SizedBox(height: isSmallScreen ? 20 : 24),
+                    
+                    // Next Steps Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF4ECDC4).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: const Color(0xFF4ECDC4).withOpacity(0.3),
+                          width: 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF4ECDC4),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Icon(
+                                  Icons.info_outline,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                'Next Steps',
+                                style: GoogleFonts.poppins(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          ...[
+                            '✓ Check your email for welcome instructions',
+                            '✓ Visit our front desk for account verification',
+                            '✓ Bring any valid ID',
+                            '✓ Start your fitness journey with us!'
+                          ].map((step) => Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              step,
+                              style: GoogleFonts.poppins(
+                                fontSize: 14,
+                                color: Colors.grey[300],
+                                height: 1.4,
+                              ),
+                            ),
+                          )).toList(),
+                        ],
+                      ),
+                    ),
+                    
+                    SizedBox(height: isSmallScreen ? 24 : 32),
+                    
+                    // Continue Button
+                    SizedBox(
+                      width: double.infinity,
+                      height: isSmallScreen ? 48 : 56,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          Navigator.of(context).pop(); // Close dialog
+                          // Navigate back to login screen (pop all registration screens)
+                          Navigator.of(context).popUntil((route) => route.isFirst);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF4ECDC4),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '1. Check your email for welcome instructions\n'
-                      '2. Visit our front desk for account verification\n'
-                      '3. Bring a valid government-issued ID\n'
-                      '4. Start your fitness journey!',
-                      style: GoogleFonts.poppins(
-                        fontSize: 12,
-                        color: Colors.blue.shade700,
-                        height: 1.4,
+                        child: Text(
+                          'Continue to Login',
+                          style: GoogleFonts.poppins(
+                            fontSize: isSmallScreen ? 14 : 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ),
                   ],
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(context).pop(); // Close dialog
-                Navigator.pop(context); // Go back to login screen
-              },
-              child: Text(
-                'Continue to Login',
-                style: GoogleFonts.poppins(
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFFFF6B35),
                 ),
               ),
             ),
-          ],
+          ),
         );
       },
     );

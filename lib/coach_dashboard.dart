@@ -8,8 +8,11 @@ import './Coach/coach_messages_page.dart' as CoachMessages;
 import './Coach/coach_profile_page.dart';
 import './Coach/coach_progress_page.dart';
 import './Coach/coach_routine_page.dart';
+import './Coach/coach_schedule_page.dart';
+import './Coach/session_management_page.dart';
 import './Coach/models/member_model.dart';
 import './Coach/services/coach_service.dart';
+import './Coach/coach_messages_home_page.dart';
 
 class CoachDashboard extends StatefulWidget {
   @override
@@ -34,6 +37,12 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
       color: Color(0xFFFF6B35),
     ),
     NavigationItem(
+      icon: Icons.calendar_today_outlined,
+      activeIcon: Icons.calendar_today,
+      label: 'Schedule',
+      color: Color(0xFF2ECC71),
+    ),
+    NavigationItem(
       icon: Icons.analytics_outlined,
       activeIcon: Icons.analytics,
       label: 'Progress',
@@ -44,6 +53,12 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
       activeIcon: Icons.people,
       label: 'Members',
       color: Color(0xFF45B7D1),
+    ),
+    NavigationItem(
+      icon: Icons.timer_outlined,
+      activeIcon: Icons.timer,
+      label: 'Sessions',
+      color: Color(0xFF4ECDC4),
     ),
     NavigationItem(
       icon: Icons.person_outline,
@@ -140,18 +155,21 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
       return [
         _buildSelectMemberPrompt(),
         _buildSelectMemberPrompt(),
+        _buildSelectMemberPrompt(),
         CoachMemberSelector(
           assignedMembers: assignedMembers,
           selectedMember: selectedMember,
           onMemberSelected: _onMemberSelected,
           isLoading: isLoadingMembers,
         ),
+        _buildSelectMemberPrompt(),
         CoachProfilePage(),
       ];
     }
 
     return [
       CoachRoutinePage(selectedMember: selectedMember!),
+      CoachSchedulePage(selectedMember: selectedMember!),
       CoachProgressPage(selectedMember: selectedMember!),
       CoachMemberSelector(
         assignedMembers: assignedMembers,
@@ -159,8 +177,16 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
         onMemberSelected: _onMemberSelected,
         isLoading: isLoadingMembers,
       ),
+      SessionManagementPage(selectedMember: selectedMember!),
       CoachProfilePage(),
     ];
+  }
+
+  Widget _buildCoachMessagesHome() {
+    return CoachMessagesHome(
+      assignedMembers: assignedMembers,
+      onMemberSelected: _onMemberSelected,
+    );
   }
 
   Widget _buildSelectMemberPrompt() {
@@ -350,8 +376,14 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
     final screenWidth = MediaQuery.of(context).size.width;
     final isSmallScreen = screenHeight < 700 || screenWidth < 350;
     
+    // Calculate if we need horizontal scrolling based on available space
+    // iPhone XR: 414px, iPhone 12 Pro: 390px, iPhone SE: 375px
+    // With 6 tabs, we need scrolling on most phones to prevent overflow
+    final tabCount = _navigationItems.length;
+    final needsScrolling = screenWidth < 480; // Force scrolling for most phones (iPhone XR 414px, 12 Pro 390px, etc.)
+    
     return Container(
-      height: isSmallScreen ? 70 : 90, // Reduced height for small screens
+      height: isSmallScreen ? 70 : 90,
       decoration: BoxDecoration(
         color: Color(0xFF1A1A1A),
         borderRadius: BorderRadius.vertical(top: Radius.circular(isSmallScreen ? 16 : 24)),
@@ -363,61 +395,101 @@ class _CoachDashboardState extends State<CoachDashboard> with TickerProviderStat
           ),
         ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: List.generate(_navigationItems.length, (index) {
-          final item = _navigationItems[index];
-          final isSelected = _selectedIndex == index;
-          
-          return GestureDetector(
-            onTap: () async {
-              await _saveSelectedIndex(index);
-              setState(() {
-                _selectedIndex = index;
-              });
-            },
-            child: AnimatedContainer(
+      child: needsScrolling 
+          ? SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: List.generate(_navigationItems.length, (index) {
+                  return _buildNavItem(index, isSmallScreen, needsScrolling, screenWidth);
+                }),
+              ),
+            )
+          : Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: List.generate(_navigationItems.length, (index) {
+                return _buildNavItem(index, isSmallScreen, needsScrolling, screenWidth);
+              }),
+            ),
+    );
+  }
+
+  Widget _buildNavItem(int index, bool isSmallScreen, bool needsScrolling, double screenWidth) {
+    final item = _navigationItems[index];
+    final isSelected = _selectedIndex == index;
+    
+    // Dynamic sizing based on screen width and scrolling needs
+    final isIPhoneSE = screenWidth <= 375; // iPhone SE (375px)
+    final isIPhone12Pro = screenWidth <= 390; // iPhone 12 Pro (390px)
+    final isIPhoneXR = screenWidth <= 414; // iPhone XR (414px)
+    
+    // Calculate dynamic width for scrolling mode
+    double? itemWidth;
+    if (needsScrolling) {
+      if (isIPhoneSE) {
+        itemWidth = 58; // Compact for iPhone SE
+      } else if (isIPhone12Pro) {
+        itemWidth = 62; // Slightly larger for iPhone 12 Pro
+      } else if (isIPhoneXR) {
+        itemWidth = 66; // Larger for iPhone XR
+      } else {
+        itemWidth = 70; // Standard scrolling width for larger phones
+      }
+    }
+    
+    return GestureDetector(
+      onTap: () async {
+        await _saveSelectedIndex(index);
+        setState(() {
+          _selectedIndex = index;
+        });
+      },
+      child: AnimatedContainer(
+        duration: Duration(milliseconds: 200),
+        width: itemWidth,
+        margin: needsScrolling ? EdgeInsets.symmetric(horizontal: 2) : null,
+        padding: EdgeInsets.symmetric(
+          horizontal: needsScrolling ? 2 : (isSmallScreen ? 6 : 12),
+          vertical: isSmallScreen ? 4 : 8,
+        ),
+        decoration: BoxDecoration(
+          color: isSelected ? item.color.withOpacity(0.1) : Colors.transparent,
+          borderRadius: BorderRadius.circular(isSmallScreen ? 12 : 16),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
               duration: Duration(milliseconds: 200),
-              padding: EdgeInsets.symmetric(
-                horizontal: isSmallScreen ? 6 : 12, // Reduced padding
-                vertical: isSmallScreen ? 4 : 8,
+              padding: EdgeInsets.all(
+                isIPhoneSE ? 2 : (isIPhone12Pro ? 3 : (isIPhoneXR ? 3 : (isSmallScreen ? 4 : 8)))
               ),
               decoration: BoxDecoration(
-                color: isSelected ? item.color.withOpacity(0.1) : Colors.transparent,
-                borderRadius: BorderRadius.circular(isSmallScreen ? 12 : 16),
+                color: isSelected ? item.color.withOpacity(0.2) : Colors.transparent,
+                borderRadius: BorderRadius.circular(isSmallScreen ? 8 : 12),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedContainer(
-                    duration: Duration(milliseconds: 200),
-                    padding: EdgeInsets.all(isSmallScreen ? 4 : 8), // Smaller padding
-                    decoration: BoxDecoration(
-                      color: isSelected ? item.color.withOpacity(0.2) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(isSmallScreen ? 8 : 12),
-                    ),
-                    child: Icon(
-                      isSelected ? item.activeIcon : item.icon,
-                      color: isSelected ? item.color : Colors.grey[400],
-                      size: isSmallScreen ? 18 : 22, // Smaller icons
-                    ),
-                  ),
-                  SizedBox(height: isSmallScreen ? 2 : 4), // Reduced spacing
-                  Text(
-                    item.label,
-                    style: GoogleFonts.poppins(
-                      fontSize: isSmallScreen ? 8 : 10, // Smaller text
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                      color: isSelected ? item.color : Colors.grey[400],
-                    ),
-                    overflow: TextOverflow.ellipsis, // Prevent overflow
-                    maxLines: 1,
-                  ),
-                ],
+              child: Icon(
+                isSelected ? item.activeIcon : item.icon,
+                color: isSelected ? item.color : Colors.grey[400],
+                size: isIPhoneSE ? 14 : (isIPhone12Pro ? 16 : (isIPhoneXR ? 16 : (isSmallScreen ? 18 : 22))),
               ),
             ),
-          );
-        }),
+            SizedBox(height: isIPhoneSE ? 1 : (isIPhone12Pro ? 1 : (isIPhoneXR ? 2 : (isSmallScreen ? 2 : 4)))),
+            Flexible(
+              child: Text(
+                item.label,
+                style: GoogleFonts.poppins(
+                  fontSize: isIPhoneSE ? 6 : (isIPhone12Pro ? 7 : (isIPhoneXR ? 7 : (isSmallScreen ? 8 : 10))),
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                  color: isSelected ? item.color : Colors.grey[400],
+                ),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
